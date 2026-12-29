@@ -26,8 +26,8 @@ __pycache__/
 htmlcov/
 
 # Local services and generated assets
-supabase/.temp/
-supabase/.branches/
+backend/supabase/.temp/
+backend/supabase/.branches/
 models/
 renders/
 uploads/

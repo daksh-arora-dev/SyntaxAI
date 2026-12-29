@@ -3,8 +3,9 @@
   "private": true,
   "packageManager": "pnpm@11.25.0",
   "scripts": {
-    "dev": "pnpm --filter @marketing/web dev",
+    "dev": "pnpm --filter @marketing/frontend dev",
+    "dev:api": "uv run --directory backend uvicorn app.main:app --reload",
     "dev:video": "pnpm --filter @marketing/video studio",
-    "build:web": "pnpm --filter @marketing/web build"
+    "build:web": "pnpm --filter @marketing/frontend build"
   }
 }
