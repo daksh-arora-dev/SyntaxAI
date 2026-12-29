@@ -12,7 +12,7 @@ export function PerformanceChart({ data }: { data: Sample[] }) {
         <XAxis dataKey="date" />
         <YAxis />
         <Tooltip />
-        <Line dataKey="reach" stroke="#08675e" />
+        <Line dataKey="reach" stroke="#ff268e" />
       </LineChart>
     </ResponsiveContainer>
   );

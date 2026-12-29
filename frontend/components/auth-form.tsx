@@ -1,32 +1,27 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { ArrowRight, Eye, EyeOff, MailCheck, Sparkles } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, MailCheck } from "lucide-react";
 import { browserClient } from "@/lib/supabase";
+import { Brand } from "./brand";
 
 export function AccessPanel({ children }: { children: React.ReactNode }) {
   return (
     <main className="access-page">
       <div className="access-panel">
-        <div className="brand-panel">
-          <div className="flex items-center gap-2 font-semibold">
-            <Sparkles size={20} aria-hidden /> AI Marketing Manager
-          </div>
-          <div className="bloom" aria-hidden>
-            {Array.from({ length: 16 }, (_, i) => (
-              <i key={i} style={{ transform: `rotate(${i * 22.5}deg)` }} />
-            ))}
-          </div>
-          <span className="hidden text-sm text-white/80 md:block">Applied AI Club</span>
-        </div>
+        <Brand />
         <div className="access-content">{children}</div>
       </div>
     </main>
   );
 }
 
-export function AuthForm({ notice = "", disabled = false }: { notice?: string; disabled?: boolean }) {
-  const [signup, setSignup] = useState(false);
+export function AuthForm({ notice, initialSignup, available }: {
+  notice: string;
+  initialSignup: boolean;
+  available: boolean;
+}) {
+  const [signup, setSignup] = useState(initialSignup);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [visible, setVisible] = useState(false);
@@ -39,12 +34,12 @@ export function AuthForm({ notice = "", disabled = false }: { notice?: string; d
     setPassword("");
     setVisible(false);
     setConfirm(false);
-    setError(disabled ? notice : "");
+    setError("");
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || disabled) return;
+    if (pending || !available) return;
     setPending(true);
     setError("");
     try {
@@ -73,25 +68,25 @@ export function AuthForm({ notice = "", disabled = false }: { notice?: string; d
 
   if (confirm) {
     return (
-      <AccessPanel>
+      <div className="access-content">
         <div role="status">
           <MailCheck className="mb-5 text-primary" size={36} />
           <h1>Check your email</h1>
-          <p className="mt-3 break-words text-slate-600">
+          <p className="mt-3 break-words text-slate-300">
             Follow the confirmation link sent to <strong>{email.trim()}</strong> to finish signing up.
             Open it in this browser, or sign in here after confirming.
           </p>
         </div>
         <button className="primary-action mt-8" onClick={() => changeMode(false)}>Back to sign in</button>
-      </AccessPanel>
+      </div>
     );
   }
 
   return (
-    <AccessPanel>
+    <div className="access-content">
       <h1>{signup ? "Create your account" : "Welcome back"}</h1>
-      <p className="mt-2 text-sm text-slate-600">
-        {signup ? "Use your email to get started." : "Sign in to your marketing workspace."}
+      <p className="mt-2 text-sm text-slate-300">
+        {signup ? "Sign up with your email address." : "Sign in to your marketing workspace."}
       </p>
       <form onSubmit={submit} className="mt-8 space-y-5">
         <label className="field">
@@ -108,24 +103,27 @@ export function AuthForm({ notice = "", disabled = false }: { notice?: string; d
               value={password} onChange={(event) => setPassword(event.target.value)} />
             <button type="button" aria-label={visible ? "Hide password" : "Show password"}
               onClick={() => setVisible(!visible)}
-              className="absolute inset-y-0 right-0 grid w-12 place-items-center text-slate-500">
+              className="absolute inset-y-0 right-0 grid w-12 place-items-center text-slate-300">
               {visible ? <EyeOff size={18} /> : <Eye size={18} />}
             </button>
           </div>
         </div>
-        {error && <p className="text-sm text-red-800" role="alert">{error}</p>}
-        <button className="primary-action" disabled={pending || disabled}>
+        {!available && <p className="text-sm text-rose-200" role="status">
+          Account access is unavailable. Supabase hasn’t been configured.
+        </p>}
+        {error && <p className="text-sm text-rose-300" role="alert">{error}</p>}
+        <button className="primary-action" disabled={pending || !available}>
           {pending ? "Please wait…" : signup ? "Create account" : "Sign in"}
           <ArrowRight size={18} />
         </button>
       </form>
-      <p className="mt-7 text-center text-sm text-slate-600">
-        {signup ? "Already have an account? " : "New here? "}
+      <p className="mt-7 text-center text-sm text-slate-300">
+        {signup ? "Already have an account? " : "New to SyntaxAI? "}
         <button className="font-semibold text-primary hover:underline"
           disabled={pending} onClick={() => changeMode(!signup)}>
           {signup ? "Sign in" : "Create an account"}
         </button>
       </p>
-    </AccessPanel>
+    </div>
   );
 }

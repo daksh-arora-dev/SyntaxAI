@@ -6,7 +6,7 @@ import interactionPlugin from "@fullcalendar/interaction";
 
 export function CalendarView() {
   return (
-    <div className="rounded-lg border border-border bg-white p-4">
+    <div className="calendar rounded-lg border border-border p-4">
       <FullCalendar
         plugins={[dayGridPlugin, interactionPlugin]}
         initialView="dayGridMonth"

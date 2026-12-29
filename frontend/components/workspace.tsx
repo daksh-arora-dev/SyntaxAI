@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
-import { ArrowRight, Building2, LogOut, Plus, Sparkles } from "lucide-react";
+import { ArrowRight, Building2, LogOut, Plus } from "lucide-react";
 import { browserClient } from "@/lib/supabase";
 import { BusinessError, createBusiness, getBusinesses, type Business } from "@/lib/api";
-import { AccessPanel, AuthForm } from "./auth-form";
+import { AccessPanel } from "./auth-form";
+import { Brand, Credit } from "./brand";
+import { Landing } from "./landing";
 
 function Loading() {
   return <main className="grid min-h-dvh place-items-center" role="status">Opening workspace…</main>;
@@ -37,9 +39,9 @@ export function Workspace({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  if (unavailable) return <AuthForm disabled notice="Sign-in is unavailable. Contact your workspace administrator." />;
-  if (session === undefined) return <Loading />;
-  if (!session) return <AuthForm notice={notice} />;
+  if (!session) {
+    return <Landing notice={notice} available={!unavailable} loading={!unavailable && session === undefined} />;
+  }
 
   return (
     <BusinessWorkspace key={session.user.id} session={session} onExpired={() => {
@@ -127,7 +129,7 @@ function BusinessWorkspace({ session, onExpired, children }: {
   }
 
   const logout = (
-    <button type="button" className="inline-flex items-center gap-2 text-sm font-medium text-primary"
+    <button type="button" className="logout inline-flex items-center gap-2 text-sm font-medium text-primary"
       disabled={saving} onClick={() => void signOut()}>
       <LogOut size={16} /> Sign out
     </button>
@@ -137,7 +139,7 @@ function BusinessWorkspace({ session, onExpired, children }: {
     return (
       <AccessPanel>
         <h1>Check your businesses</h1>
-        <p role="alert" className="my-5 text-slate-600">{error || "Check your connection and try again."}</p>
+        <p role="alert" className="my-5 text-slate-300">{error || "Check your connection and try again."}</p>
         <button className="primary-action mb-5" onClick={() => {
           setError("");
           setLoadError(false);
@@ -156,7 +158,7 @@ function BusinessWorkspace({ session, onExpired, children }: {
     return (
       <AccessPanel>
         <h1>{active ? "Add a business" : "Create your business"}</h1>
-        <p className="mt-2 break-words text-sm text-slate-600">
+        <p className="mt-2 break-words text-sm text-slate-300">
           You’ll be the owner with <strong>{session.user.email}</strong>.
         </p>
         <form onSubmit={submit} className="my-7 space-y-5">
@@ -165,7 +167,7 @@ function BusinessWorkspace({ session, onExpired, children }: {
             <input required autoComplete="organization" placeholder="Your business name"
               value={name} onChange={(event) => setName(event.target.value)} />
           </label>
-          {error && <p role="alert" className="text-sm text-red-800">{error}</p>}
+          {error && <p role="alert" className="text-sm text-rose-300">{error}</p>}
           <button disabled={!name.trim() || saving} className="primary-action">
             {saving ? "Creating…" : "Create business"} <ArrowRight size={18} />
           </button>
@@ -184,11 +186,9 @@ function BusinessWorkspace({ session, onExpired, children }: {
 
   return (
     <>
-      <header className="border-b border-border bg-white">
+      <header className="workspace-nav">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-6 py-5">
-          <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight">
-            <Sparkles className="text-primary" size={20} /> AI Marketing Manager
-          </Link>
+          <Link href="/"><Brand /></Link>
           <div className="flex min-w-0 flex-wrap items-center gap-4">
             <label className="flex items-center gap-2 text-sm">
               <Building2 size={16} />
@@ -206,9 +206,10 @@ function BusinessWorkspace({ session, onExpired, children }: {
           </div>
         </div>
       </header>
-      <main key={active.id} className="mx-auto max-w-5xl px-6 py-12">
-        {error && <p role="alert" className="mb-4 text-red-800">{error}</p>}
+      <main key={active.id} className="workspace mx-auto max-w-5xl px-6 py-12">
+        {error && <p role="alert" className="mb-4 text-rose-300">{error}</p>}
         {children}
+        <Credit />
       </main>
     </>
   );

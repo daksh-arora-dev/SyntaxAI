@@ -13,7 +13,7 @@ export default function StudioPage() {
       <div className="flex flex-wrap items-start gap-6">
         <label className="grid gap-2 text-sm font-medium">
           Headline
-          <input className="rounded-lg border border-border bg-white p-3"
+          <input className="rounded-lg border border-border bg-background p-3"
             value={headline} onChange={(event) => setHeadline(event.target.value)} />
         </label>
         <div className="max-w-full overflow-auto border border-border">
