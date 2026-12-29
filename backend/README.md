@@ -1,57 +1,85 @@
-# Backend
+# AI Marketing Manager backend
 
-[main.py](app/main.py) starts FastAPI. [config.py](app/config.py) reads settings from `backend/.env`. [schemas.py](app/schemas.py) defines the queue event and reviewed action that future workers will use.
-
-Run `pnpm dev:api` at the repository root, or run `uv run uvicorn app.main:app --reload` from `backend/`. For Docker, use `docker compose up --build api` at the root. Import the [Postman collection](tests/marketing.postman_collection.json) to call `GET /health`.
+FastAPI handles signed-in requests and Instagram webhooks. A Python worker processes Supabase Queues jobs and checks the calendar for due work. Run the API on Render and the worker on your laptop. Both must use the same Supabase project.
 
 ## Business access
 
-1. After creating your Supabase project, run the [business access migration](supabase/migrations/20261229170129_businesses_memberships_and_access.sql) once in the SQL editor. It depends only on Supabase Auth. The earlier migrations set up vectors and queues for future workflows.
-2. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in `backend/.env` and restart the API. The [frontend setup](../README.md#connect-supabase) covers email confirmation and allowed origins.
-3. In Postman set the local `accessToken` variable to a signed-in user's Supabase access token and send **My businesses**. In Swagger UI, use **Authorize** and enter the same token.
+Apply each missing [migration](supabase/migrations/) once in filename order in the Supabase SQL editor. The marketing migration requires the vector extension in the extensions schema, the marketing_events queue, and the existing business membership tables. If you already ran the business migration, skip it.
 
-`GET /businesses` accepts `Authorization: Bearer <access_token>`. FastAPI verifies the token with Supabase Auth, then uses it to read the caller's memberships under row-level security. The response is an array sorted by business name, with `id`, `name`, `role` and `created_at` for each business. A user with no memberships receives `[]`. A missing or expired token returns `401`.
+Keep `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `FRONTEND_ORIGINS` on Render. Add `SUPABASE_SECRET_KEY` for the server-only marketing tables, private bucket and queue functions. Use the server secret only in FastAPI and the worker. The browser uses the publishable key. See [frontend setup](../README.md#connect-supabase).
 
-`POST /businesses` takes the same bearer token and a JSON body like `{"name": "Coffee House"}`. FastAPI calls the `create_business` database function with the user's token. The database creates the business and its owner membership in one transaction. The endpoint returns `201` with `{"id": "<uuid>"}`. The frontend reloads memberships and selects that ID. Owners can rename their businesses. Additional memberships require a database administrator until invitations are implemented.
+`GET /businesses` lists the current user's memberships. `POST /businesses` takes `{"name":"Coffee House"}` and creates the owner membership in the same transaction. The API verifies the user's access token and checks membership through row-level security before accessing business data. Members can read the brand and assets. Owners control jobs, memory, outcomes and delivery.
 
-## Planned workflows
+## Start the worker
 
-The diagram numbers refer to the Applied AI Club architecture guide. These workflows are planned features. Add code to `app/` as each feature is implemented.
+Use [the environment template](.env.example) for `backend/.env`. For writing and planning, set `SUPABASE_URL`, `SUPABASE_SECRET_KEY` and `GROQ_API_KEY`. The model IDs are configurable. From `backend/` run:
 
-| Area | Diagrams | What happens |
-| --- | --- | --- |
-| Onboarding and intake | 01–04 | Collect brand references and verify incoming events. Resolve the business, protect private data, isolate customer text and reject duplicates. Save each accepted event and queue its reference in one transaction. |
-| Routing and drafts | 05–08 | A Python worker gathers live facts, policy, memory and session edits. It chooses between campaign planning and customer replies. Keep creative edits local to the current session. |
-| Owner review | 09–12 | Check facts, privacy and locked rules. Require owner approval for the exact version and schedule. Send sensitive cases to a person. After three failed revisions, ask for a manual edit. |
-| Delivery and results | 13–14 | Recheck permission, version, cancellation and live facts. Use a unique action ID for each delivery. Resolve uncertain Instagram delivery status before retrying. Route results back through intake. |
-| Learning and monitoring | 15–17 | Check independent evidence before Bayesian preference updates. Retrieve permitted text and images for the current business. Respect owner locks and deletions. Track quality, failures, usage and cost. |
+```powershell
+uv run --extra analytics python -m app.worker
+```
 
-## Database
+For a local API, set the publishable key too. Run `pnpm dev:api` at the repository root in another terminal. Open [Swagger](http://127.0.0.1:8000/docs) and use **Authorize** with a Supabase access token. Hosted API docs use the same `/docs` path. The Dockerfile runs the API. A worker must be running to process queued jobs.
 
-Use private Storage buckets scoped to each business. Keep a unique key on business, source and external event ID. Store approved versions and delivery records separately. Use separate vector spaces for text and images, and expire private data with their embeddings. Group operational reports by business and time window and keep private messages out of logs.
+| Feature | Additional setup |
+| --- | --- |
+| Customer classification | Start Ollama and pull `qwen3.5:2b`. Unavailable classification sends replies to owner review. |
+| Vector retrieval | Set `ENABLE_RETRIEVAL=true` on API and worker. Pull `embeddinggemma:300m` in Ollama. Include `--extra local` in the worker command for SigLIP. New memories and images get indexing jobs. Both vector spaces use 768 dimensions. |
+| Remote Ollama | Set `OLLAMA_URL` to the protected Cloudflare Tunnel and supply both Access credentials. Local workers default to loopback. |
+| Cloud images | Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` on the worker. Fast uses FLUX.1 Schnell and quality uses FLUX.2 Klein. |
+| Local fallback | Set `SD_CPP_BINARY` to the stable-diffusion.cpp CLI and `SD_MODEL_PATH` to SD 1.5 weights. |
+| Posters | Run `uv run --extra media playwright install chromium` once. Include `--extra media` in the worker command. |
+| Reels | Run `pnpm install` in the repository root. Install the Remotion browser on the worker. For narration set Piper binary and voice paths and supply FFmpeg. |
 
-## AI and media
+For all extras together use `uv run --extra analytics --extra media --extra local python -m app.worker`. To reuse an installed Chrome browser for both posters and reels, set `BROWSER_EXECUTABLE` to its full path and skip the browser downloads. The API communicates with Supabase and the worker calls Groq, Cloudflare, Ollama and Instagram through HTTP. Model weights and external binaries live outside this repository.
 
-Use the [backend environment example](.env.example) for server credentials and model IDs. Put public browser settings in `frontend/.env.local` using the [frontend example](../frontend/.env.example). The table records intended model choices. Confirm deployment IDs in each account or local runtime before connecting it.
+## Draft and review a post
 
-| Work | Intended model or tool | Setting |
-| --- | --- | --- |
-| Reasoning, campaign planning, business intelligence | GPT-OSS 120B on Groq | `GROQ_REASONING_MODEL` |
-| Brand analysis, copy, humour and replies | Qwen 3.8 27B on Groq | `GROQ_WRITING_MODEL` |
-| Rejection analysis | GPT-OSS 20B on Groq | `GROQ_REJECTION_MODEL` |
-| Comment classification and sentiment | Qwen 3.5 2B through Ollama | `OLLAMA_CLASSIFIER_MODEL` |
-| Text retrieval | EmbeddingGemma 300M | `TEXT_EMBEDDING_MODEL` |
-| Visual similarity | SigLIP | `IMAGE_EMBEDDING_MODEL` |
-| Image generation | FLUX.2 Klein 4B on Cloudflare | `CLOUDFLARE_QUALITY_MODEL` |
-| Fast image drafts | FLUX.1 Schnell on Cloudflare | `CLOUDFLARE_FAST_MODEL` |
-| Local fallback | Stable Diffusion 1.5 via stable-diffusion.cpp | `SD_CPP_BINARY`, `SD_MODEL_PATH` |
-| Speech | Piper TTS | `PIPER_BINARY`, `PIPER_VOICE_PATH` |
-| Video | Remotion and FFmpeg | `FFMPEG_BINARY` |
+All paths below are relative to `/businesses/{business_id}`. Pass `Authorization: Bearer <access_token>`.
 
-From `backend/`, run `uv sync --extra integrations` for the Supabase and Groq SDKs. Combine extras as needed. The `analytics` extra includes scikit-learn and OR-Tools, `media` includes Pillow and Playwright, and `local` includes Ollama and embedding libraries. Browser binaries, local runtimes and model weights require separate installation.
+1. Save the full brand with `PUT /brand`. Each save changes its revision. Existing drafts require revalidation after a change. To get an initial suggestion, first submit a `brand` job with a brief and optional image ID. Review the suggestion before saving it.
 
-## Deployment plan
+```json
+{
+  "description": "Independent coffee shop",
+  "audience": "Students",
+  "voice": "Warm, brief and direct",
+  "facts": {"hours": "8 am to 6 pm", "espresso": "₹80"},
+  "rules": ["Write in English"],
+  "banned_phrases": ["guaranteed results"]
+}
+```
 
-Use `frontend/` for Vercel and `backend/` for the Render API container with `/health` as its health check. Run local inference and [video rendering](video/) on the laptop. If a remote worker needs access to local inference, restrict the Cloudflare Tunnel to the required operations and protect it with a Cloudflare Access service token. Keep credentials on the server.
+2. Upload an optional raw JPEG or PNG body, up to 10 MB, using `POST /assets?label=Storefront`. Use `GET /assets` for IDs and `GET /assets/{id}` for a temporary link. Include `asset_id` in a post to attach media.
+3. Submit `POST /jobs` with `{"kind":"post","brief":"Introduce the espresso","style":"casual"}`. Send a UUID in `Idempotency-Key` and reuse it for retries of the same request.
+4. Poll `GET /jobs/{id}`. A post or reply reaching `review` has passed text checks. Inspect its exact text and media. Use `POST /jobs/{id}/revise` with `{"feedback":"Make it shorter"}` to create a new version. Include `manual_text` for an owner edit, or `asset_id` for a new attachment. An escalation or three generated revisions requires owner text.
+5. Send `{}` to `POST /jobs/{id}/approve` for manual use. Retrieve the approved text and optional media link with `GET /jobs/{id}/export`. For scheduling, supply a timezone-aware ISO timestamp in `scheduled_at`. The calendar accepts `GET /calendar?start=2027-01-01T00:00:00Z&end=2027-02-01T00:00:00Z`.
+6. Use `POST /jobs/{id}/cancel` before delivery starts. `POST /jobs/{id}/retry` requeues failed generation or returns a confirmed publishing failure to review. An uncertain send requires checking the original platform before any further action.
 
-The hackathon budget target is ₹0. Hosted usage depends on each provider's free allowance.
+## Job types and reporting
+
+| Request | Result |
+| --- | --- |
+| `{"kind":"campaign","brief":"January specials","count":3}` | A strategy and three proposed posts. Optional `slots` entries have `at` and an integer `score` from 0 to 100. OR-Tools chooses one slot per distinct day. Promote an entry with `POST /jobs/{id}/posts/0?asset_id=<uuid>` for independent validation and review. |
+| `{"kind":"image","brief":"Espresso in morning light","image_mode":"fast"}` | A private asset. Modes are `fast`, `quality`, `local` and `poster`. A poster uses the brief as its headline and requires an image ID. |
+| `{"kind":"video","brief":"Morning espresso","narration":"Start your morning here."}` | A vertical title reel. The background image ID and narration are optional. |
+| `{"kind":"insights","brief":"Which topics recur?"}` | Analysis of reported outcomes, review history and repeated topics from customer messages. |
+| `GET /jobs?kind=reply&status=escalated` | Owner inbox filtered by task and status. Other filters include `offset` and `limit`. |
+| `POST /memory` | Save an explicit preference with `category`, `content` and optional `expires_at`. Read with `GET /memory` and forget with `DELETE /memory/{id}`. |
+| `POST /outcomes` | Record a metric increment with unique `source_id` UUID, optional `job_id`, `metric`, `value` and `observed_at`. Use `POST /jobs/{id}/metrics` for Instagram like and comment snapshots. |
+| `GET /dashboard` | Counts, token usage and inferred style preferences from up to 500 recent jobs and 500 outcomes. Revisions count once per draft family. A preference requires three decisions and a Bayesian mean of at least 0.75. |
+
+## Instagram
+
+Use an Instagram professional account with Instagram Login, a valid access token and permissions for publishing, comments and messages. Set `META_ACCOUNTS` on Render and the worker to a single-line JSON object keyed by business UUID. Each account must belong to one business.
+
+```json
+{"<business-uuid>":{"account_id":"<instagram-user-id>","token":"<access-token>"}}
+```
+
+On Render set `META_APP_SECRET` and `META_VERIFY_TOKEN`, configure the callback `/webhooks/instagram` and subscribe to comments and messages. The API checks signatures, maps accounts, masks email addresses and phone numbers, and deduplicates events. Set `private_message_days` on the brand to expire DM contents. The worker checks expiry hourly. Leaving it empty retains messages.
+
+To deliver through Instagram, set `ENABLE_DELIVERY=true` on the worker and explicitly approve with `{"delivery":"instagram"}`. Posts need an attached image or video. The worker checks the profile revision, owner access and account again before sending. Rate limits trigger delayed retries. Ambiguous results enter `uncertain`. Setting `paused` on the brand stops approvals and invalidates earlier approvals.
+
+## Code map
+
+`marketing.py` defines the owner routes. `database.py` handles scoped records, Storage and queue calls. `worker.py` claims work. `orchestrator.py` chooses the workflow and validates text. `ai.py` calls models. `analytics.py` handles scheduling, topics and learning. `media.py` renders assets. `instagram.py` receives webhooks and delivers approved content.

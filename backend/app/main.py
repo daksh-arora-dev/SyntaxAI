@@ -2,17 +2,31 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from .businesses import router as businesses_router
+from .api import (
+    approval_routes,
+    brand_routes,
+    business_routes,
+    campaign_routes,
+    customer_routes,
+    dashboard_routes,
+    memory_routes,
+)
 from .config import settings
 
 app = FastAPI(title="AI Marketing Manager", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[origin.strip().rstrip("/") for origin in settings.frontend_origins.split(",")],
-    allow_methods=["GET", "POST"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_origins=settings.allowed_origins,
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
+    allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
 )
-app.include_router(businesses_router)
+app.include_router(business_routes.router)
+app.include_router(brand_routes.router)
+app.include_router(campaign_routes.router)
+app.include_router(approval_routes.router)
+app.include_router(memory_routes.router)
+app.include_router(dashboard_routes.router)
+app.include_router(customer_routes.router)
 
 
 class Health(BaseModel):

@@ -1,1 +1,1 @@
-"""AI Marketing Manager backend."""
+"""FastAPI and background jobs for the AI Marketing Manager."""

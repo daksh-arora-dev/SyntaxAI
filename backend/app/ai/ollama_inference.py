@@ -1,0 +1,37 @@
+from typing import Literal
+
+import httpx
+from pydantic import BaseModel
+
+from ..config import settings
+from .prompt_templates import CLASSIFY_MESSAGE
+
+
+class Classification(BaseModel):
+    intent: Literal["question", "conversation", "lead", "complaint", "spam", "sensitive"]
+    sentiment: Literal["positive", "negative", "neutral"]
+    urgent: bool
+
+
+async def local(path, body):
+    headers = {}
+    if settings.cf_access_client_id:
+        headers["CF-Access-Client-Id"] = settings.cf_access_client_id
+        headers["CF-Access-Client-Secret"] = settings.cf_access_client_secret.get_secret_value()
+    async with httpx.AsyncClient(timeout=120) as client:
+        response = await client.post(settings.ollama_url.rstrip("/") + path,
+                                     json=body, headers=headers)
+        response.raise_for_status()
+        return response.json()
+
+
+async def classify(text):
+    result = await local("/api/chat", {
+        "model": settings.ollama_classifier_model, "stream": False, "think": False,
+        "format": Classification.model_json_schema(),
+        "messages": [
+            {"role": "system", "content": CLASSIFY_MESSAGE},
+            {"role": "user", "content": text},
+        ],
+    })
+    return Classification.model_validate_json(result["message"]["content"])

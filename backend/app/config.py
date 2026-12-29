@@ -1,37 +1,74 @@
-from pydantic import SecretStr
+"""Shared environment settings for the FastAPI server and background worker."""
+from pathlib import Path
+
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # Render and Docker environment variables override the local backend/.env file.
+    model_config = SettingsConfigDict(
+        env_file=Path(__file__).resolve().parents[1] / ".env",
+        env_file_encoding="utf-8-sig",
+        extra="ignore",
+        hide_input_in_errors=True,
+    )
 
+    # API and Supabase
     frontend_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     supabase_url: str = ""
     supabase_publishable_key: str = ""
     supabase_secret_key: SecretStr = SecretStr("")
-    supabase_queue: str = "marketing_events"
+
+    # Groq
+    groq_base_url: str = "https://api.groq.com/openai/v1"
     groq_api_key: SecretStr = SecretStr("")
-    groq_reasoning_model: str = ""
-    groq_writing_model: str = ""
-    groq_rejection_model: str = ""
+    groq_reasoning_model: str = "openai/gpt-oss-120b"
+    groq_writing_model: str = "qwen/qwen3.8-27b"
+    groq_rejection_model: str = "openai/gpt-oss-20b"
+
+    # Local inference and retrieval
+    enable_retrieval: bool = False
     ollama_url: str = "http://127.0.0.1:11434"
-    ollama_classifier_model: str = ""
-    text_embedding_model: str = ""
-    image_embedding_model: str = ""
-    cloudflare_account_id: str = ""
-    cloudflare_api_token: SecretStr = SecretStr("")
-    cloudflare_quality_model: str = ""
-    cloudflare_fast_model: str = ""
+    ollama_classifier_model: str = "qwen3.5:2b"
+    text_embedding_model: str = "embeddinggemma:300m"
+    image_embedding_model: str = "google/siglip-base-patch16-224"
     cf_access_client_id: str = ""
     cf_access_client_secret: SecretStr = SecretStr("")
+
+    # Cloudflare Workers AI
+    cloudflare_base_url: str = "https://api.cloudflare.com/client/v4"
+    cloudflare_account_id: str = ""
+    cloudflare_api_token: SecretStr = SecretStr("")
+    cloudflare_quality_model: str = "@cf/black-forest-labs/flux-2-klein-4b"
+    cloudflare_fast_model: str = "@cf/black-forest-labs/flux-1-schnell"
+
+    # Local image, voice and video tools
     sd_cpp_binary: str = ""
     sd_model_path: str = ""
     piper_binary: str = ""
     piper_voice_path: str = ""
     ffmpeg_binary: str = "ffmpeg"
+    browser_executable: str = ""
+
+    # Instagram
+    meta_graph_base_url: str = "https://graph.instagram.com"
+    meta_graph_version: str = "v26.0"
+    meta_accounts: SecretStr = SecretStr("{}")
     meta_app_secret: SecretStr = SecretStr("")
     meta_verify_token: SecretStr = SecretStr("")
-    meta_graph_version: str = ""
+
+    # Background worker
+    enable_delivery: bool = False
+    poll_seconds: int = Field(default=10, ge=1)
+
+    @property
+    def allowed_origins(self) -> list[str]:
+        return [url.strip().rstrip("/") for url in self.frontend_origins.split(",") if url.strip()]
+
+    @property
+    def instagram_api_url(self) -> str:
+        return f"{self.meta_graph_base_url.rstrip('/')}/{self.meta_graph_version}"
 
 
 settings = Settings()

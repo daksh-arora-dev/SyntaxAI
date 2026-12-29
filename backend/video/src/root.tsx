@@ -10,7 +10,8 @@ export function VideoRoot() {
       height={1920}
       fps={30}
       durationInFrames={150}
-      defaultProps={{ headline: "Your headline" }}
+      defaultProps={{ headline: "Your headline", background: "", frames: 150 }}
+      calculateMetadata={({ props }) => ({ durationInFrames: props.frames })}
     />
   );
 }
