@@ -6,6 +6,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     supabase_url: str = ""
+    supabase_publishable_key: str = ""
     supabase_secret_key: SecretStr = SecretStr("")
     supabase_queue: str = "marketing_events"
     groq_api_key: SecretStr = SecretStr("")

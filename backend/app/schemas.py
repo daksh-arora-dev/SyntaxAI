@@ -4,6 +4,13 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, PositiveInt
 
 
+class Business(BaseModel):
+    id: UUID
+    name: str
+    role: Literal["owner", "member"]
+    created_at: AwareDatetime
+
+
 class WorkflowEvent(BaseModel):
     """Queue only the reference to the checked business record."""
 

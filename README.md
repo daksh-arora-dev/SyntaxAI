@@ -12,7 +12,7 @@ Use Node.js 24, pnpm 11, Python 3.12 and uv. Run `pnpm install` once at the proj
 | `pnpm dev:api` | FastAPI with [API docs](http://127.0.0.1:8000/docs) and [health status](http://127.0.0.1:8000/health). uv installs Python dependencies on first use. |
 | `pnpm dev:video` | Remotion Studio with a five-second title preview |
 
-The starter runs locally without credentials. The calendar shows a month view, the studio lets you edit and move a headline, and the dashboard shows an empty chart. The other screens are placeholders. The API currently serves `GET /health`.
+The starter pages and `GET /health` run locally without credentials. The calendar shows a month view, the studio lets you edit and move a headline, and the dashboard shows an empty chart. The other screens are placeholders. Follow the [Supabase setup](backend/README.md#business-access) to use `GET /businesses` with a signed-in user.
 
 ## Where to work
 

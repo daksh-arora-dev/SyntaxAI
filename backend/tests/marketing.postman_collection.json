@@ -7,6 +7,10 @@
     {
       "key": "baseUrl",
       "value": "http://127.0.0.1:8000"
+    },
+    {
+      "key": "accessToken",
+      "value": ""
     }
   ],
   "item": [
@@ -15,6 +19,19 @@
       "request": {
         "method": "GET",
         "url": "{{baseUrl}}/health"
+      }
+    },
+    {
+      "name": "My businesses",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/businesses",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            { "key": "token", "value": "{{accessToken}}", "type": "string" }
+          ]
+        }
       }
     }
   ]
