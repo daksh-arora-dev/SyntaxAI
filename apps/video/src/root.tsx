@@ -1,0 +1,16 @@
+import { Composition } from "remotion";
+import { MarketingReel } from "./compositions/marketing-reel";
+
+export function VideoRoot() {
+  return (
+    <Composition
+      id="MarketingReel"
+      component={MarketingReel}
+      width={1080}
+      height={1920}
+      fps={30}
+      durationInFrames={150}
+      defaultProps={{ headline: "Your headline" }}
+    />
+  );
+}

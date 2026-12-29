@@ -1,0 +1,19 @@
+{
+  "name": "@marketing/video",
+  "private": true,
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "render": "remotion render src/index.ts MarketingReel out/reel.mp4"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.400",
+    "remotion": "^4.0.400",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "typescript": "^5.9.0"
+  }
+}

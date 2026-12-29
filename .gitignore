@@ -1,0 +1,42 @@
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.credentials.json
+
+# Node and media builds
+node_modules/
+.next/
+.vercel/
+out/
+dist/
+*.tsbuildinfo
+next-env.d.ts
+.pnpm-store/
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local services and generated assets
+supabase/.temp/
+supabase/.branches/
+models/
+renders/
+uploads/
+*.log
+*.gguf
+*.safetensors
+*.onnx
+
+# Editors
+.DS_Store
+Thumbs.db
+.idea/

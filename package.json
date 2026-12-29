@@ -1,0 +1,10 @@
+{
+  "name": "ai-marketing-manager",
+  "private": true,
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "dev": "pnpm --filter @marketing/web dev",
+    "dev:video": "pnpm --filter @marketing/video studio",
+    "build:web": "pnpm --filter @marketing/web build"
+  }
+}
