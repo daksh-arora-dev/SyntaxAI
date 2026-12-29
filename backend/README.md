@@ -7,12 +7,12 @@ Run `pnpm dev:api` at the repository root, or run `uv run uvicorn app.main:app -
 ## Business access
 
 1. After creating your Supabase project, run the [business access migration](supabase/migrations/20261229170129_businesses_memberships_and_access.sql) once in the SQL editor. It depends only on Supabase Auth. The earlier migrations set up vectors and queues for future workflows.
-2. Copy [.env.example](.env.example) to `backend/.env`. Set `SUPABASE_URL` to your project URL and `SUPABASE_PUBLISHABLE_KEY` to its publishable key. Restart the API.
+2. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` in `backend/.env` and restart the API. The [frontend setup](../README.md#connect-supabase) covers email confirmation and allowed origins.
 3. In Postman set the local `accessToken` variable to a signed-in user's Supabase access token and send **My businesses**. In Swagger UI, use **Authorize** and enter the same token.
 
 `GET /businesses` accepts `Authorization: Bearer <access_token>`. FastAPI verifies the token with Supabase Auth, then uses it to read the caller's memberships under row-level security. The response is an array sorted by business name, with `id`, `name`, `role` and `created_at` for each business. A user with no memberships receives `[]`. A missing or expired token returns `401`.
 
-To create a first business from a signed-in Supabase client, call `supabase.rpc("create_business", { business_name: name })`. The database returns the new business ID and makes the caller its owner in the same transaction. Owners can rename their businesses. Both roles can read their own memberships and associated businesses. Additional memberships require a database administrator until invitations are implemented.
+`POST /businesses` takes the same bearer token and a JSON body like `{"name": "Coffee House"}`. FastAPI calls the `create_business` database function with the user's token. The database creates the business and its owner membership in one transaction. The endpoint returns `201` with `{"id": "<uuid>"}`. The frontend reloads memberships and selects that ID. Owners can rename their businesses. Additional memberships require a database administrator until invitations are implemented.
 
 ## Planned workflows
 

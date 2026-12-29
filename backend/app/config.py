@@ -5,6 +5,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
+    frontend_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     supabase_url: str = ""
     supabase_publishable_key: str = ""
     supabase_secret_key: SecretStr = SecretStr("")
@@ -31,3 +32,6 @@ class Settings(BaseSettings):
     meta_app_secret: SecretStr = SecretStr("")
     meta_verify_token: SecretStr = SecretStr("")
     meta_graph_version: str = ""
+
+
+settings = Settings()
