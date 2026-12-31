@@ -1,9 +1,17 @@
 import type { Asset, Job } from "@/lib/marketing";
 
-export type Ratio = "portrait" | "landscape";
+export type Ratio = "portrait" | "landscape" | "square" | "feed";
 export type Layer = "headline" | "detail" | "cta" | "logo" | "photo";
 export type Point = { x: number; y: number };
-export type Scene = { title: string; seconds: number };
+export type Scene = {
+  title: string;
+  seconds: number;
+  photo?: string | null;
+  offset?: number;
+  transition?: string;
+  voice?: string;
+  volume?: number;
+};
 export type Design = {
   kind: "image" | "video" | "reel";
   headline: string;
@@ -40,8 +48,13 @@ export type Post = Job & {
   };
 };
 export type Media = Record<string, HTMLImageElement | HTMLVideoElement>;
-export const ratios: Ratio[] = ["portrait", "landscape"];
-export const dimensions = { portrait: [1080, 1920], landscape: [1920, 1080] };
+export const ratios: Ratio[] = ["square", "feed", "portrait", "landscape"];
+export const dimensions = {
+  square: [1080, 1080],
+  feed: [1080, 1350],
+  portrait: [1080, 1920],
+  landscape: [1920, 1080],
+};
 export const initial = (name: string): Design => ({
   headline: name,
   detail: "",
@@ -49,10 +62,10 @@ export const initial = (name: string): Design => ({
   caption: "",
   kind: "image",
   ink: "#fffaf5",
-  background: "#150f34",
-  accent: "#ff7859",
+  background: "#202124",
+  accent: "#cad7ee",
   size: 100,
-  shade: 15,
+  shade: 0,
   align: "left",
   photo: null,
   logo: null,
@@ -122,7 +135,7 @@ export function paint(
   layers?: { name: string; canvas: HTMLCanvasElement }[],
 ) {
   const [w, h] = dimensions[ratio];
-  const portrait = ratio === "portrait";
+  const portrait = h > w;
   const target = canvas.getContext("2d")!;
   target.setTransform(canvas.width / w, 0, 0, canvas.height / h, 0, 0);
   target.clearRect(0, 0, w, h);
@@ -142,43 +155,19 @@ export function paint(
   const motion = d.kind !== "image";
   const t = motion ? time : 0;
   const scene = sceneAt(d, t);
-  const photo = d.photo && media[d.photo];
+  const clip = motion ? d.scenes[scene.i] : undefined;
+  const asset = clip?.photo || d.photo;
+  const photo = asset && media[asset];
   layer("Background", (c) => {
     c.fillStyle = d.background;
     c.fillRect(0, 0, w, h);
-    if (photo) return;
-    const x = w * (portrait ? 0.69 : 0.78),
-      y = h * (portrait ? 0.33 : 0.47);
-    const glow = c.createRadialGradient(x, y, 0, x, y, 1140);
-    glow.addColorStop(0, d.accent);
-    glow.addColorStop(0.35, d.accent + "99");
-    glow.addColorStop(1, d.background);
-    c.fillStyle = glow;
-    c.fillRect(0, 0, w, h);
-    c.translate(x, y);
-    c.rotate(-0.54 + t * 0.042);
-    const orb = c.createRadialGradient(-220, -260, 12, 40, 30, 535);
-    orb.addColorStop(0, "#fff4cc");
-    orb.addColorStop(0.29, d.accent);
-    orb.addColorStop(0.77, d.background);
-    orb.addColorStop(1, "#030514");
-    c.beginPath();
-    c.arc(0, 0, 445, 0, Math.PI * 2);
-    c.fillStyle = orb;
-    c.fill();
-    for (let i = 0; i < 135; i++) {
-      c.beginPath();
-      c.ellipse(0, i * 1.95 - 105, 1040 - i * 2, 180 + i * 0.65, 0, 0, Math.PI);
-      c.strokeStyle = i % 16 === 0 ? "#fff6daaa" : d.accent + "88";
-      c.lineWidth = i % 16 === 0 ? 2.3 : 1;
-      c.stroke();
-    }
   });
   if (photo)
     layer("Photo", (c) => {
       const vw = photo instanceof HTMLVideoElement ? photo.videoWidth : photo.naturalWidth;
       const vh = photo instanceof HTMLVideoElement ? photo.videoHeight : photo.naturalHeight;
-      const scale = Math.max(w / vw, h / vh) * (1 + (0.09 * t) / duration(d));
+      const scale =
+        Math.max(w / vw, h / vh) * (1 + (0.09 * (t - scene.start)) / (clip?.seconds || duration(d)));
       const p = point("photo", 0.5, 0.5);
       c.drawImage(photo, (w - vw * scale) * p.x, (h - vh * scale) * p.y, vw * scale, vh * scale);
     });
@@ -274,5 +263,22 @@ export function paint(
   );
   text("detail", d.detail, portrait ? 0.79 : 0.63, 46);
   text("cta", d.cta, portrait ? 0.89 : 0.8, 44);
+  if (clip?.transition === "Fade") {
+    target.save();
+    target.globalAlpha = Math.max(0, 1 - (t - scene.start) * 3);
+    target.fillStyle = "#000";
+    target.fillRect(0, 0, w, h);
+    target.restore();
+  }
   return boxes;
+}
+export function sourceFrame(d: Design, t: number, media: Media) {
+  const scene = sceneAt(d, t),
+    clip = d.scenes[scene.i],
+    id = clip?.photo || d.photo;
+  const element = id && media[id];
+  return {
+    video: element instanceof HTMLVideoElement ? element : null,
+    time: (clip?.offset || 0) + t - scene.start,
+  };
 }

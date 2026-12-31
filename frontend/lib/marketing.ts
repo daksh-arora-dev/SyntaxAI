@@ -44,7 +44,7 @@ export type Job = {
   scheduled_at?: string;
   created_at: string;
 };
-export const BusinessContext = createContext<{business: Business; token: string} | null>(null);
+export const BusinessContext = createContext<{business: Business; token: string; userId?: string} | null>(null);
 
 export function useBusiness() {
   const context = useContext(BusinessContext);

@@ -1,3 +1,4 @@
+import { guestMedia } from "./local-media";
 import { useContext, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { request, requestResponse } from "@/lib/api";
@@ -13,7 +14,7 @@ import {
   decode,
   dimensions,
 } from "./design";
-import { download, render, type Format } from "./exports";
+import { render } from "./exports";
 
 type Draft = { design: Design; refs: string[] };
 const message = (e: unknown) => (e instanceof Error ? e.message : "Request failed.");
@@ -35,18 +36,18 @@ export function useStudio(id: string, mediaId: string) {
     design: initial(context?.business.name || "SyntaxAI"),
     refs: [],
   });
-  const [past, back] = useState<Draft[]>([]),
-    [future, forward] = useState<Draft[]>([]);
+
   const [index, select] = useState(-1);
   const [when, schedule] = useState("");
   const [orientation, orient] = useState<Ratio>("portrait");
   const [error, report] = useState("");
   const [phase, progress] = useState("");
-  const [loading, load] = useState(!!context);
+  const [loading, load] = useState(true);
   const [prompt, write] = useState("");
   const [campaign, campaignRecords] = useState<Trace[]>([]);
   const urls = useRef<Record<string, string>>({});
-  const last = useRef(0);
+  const stopRef = useRef<AbortController | null>(null);
+  const [extra, include] = useState<string[]>([]);
   const versions = job?.result?.studio?.versions ?? [];
   const version = versions[index];
   const chain: Version[] = [];
@@ -89,44 +90,25 @@ export function useStudio(id: string, mediaId: string) {
     const v = source[i];
     select(i);
     setDraft({ design: v.design, refs: v.refs });
-    back([]);
-    forward([]);
-    last.current = 0;
-  }
-  function change(part: Partial<Design>, files = refs) {
-    if (busy || locked) return;
-    if (Date.now() - last.current > 350) back((p) => [...p.slice(-59), draft]);
-    last.current = Date.now();
-    forward([]);
-    setDraft({ design: { ...d, ...part }, refs: files });
-  }
-  const redoBranches = useRef(new Map<number, number>());
-  const redoIndex = redoBranches.current.get(index) ?? versions.map((v) => v.parent).lastIndexOf(index);
-  function undo() {
-    if (past.length) {
-      forward([draft, ...future]);
-      setDraft(past[past.length - 1]);
-      back(past.slice(0, -1));
-      last.current = 0;
-    } else if (version?.parent >= 0) {
-      redoBranches.current.set(version.parent, index);
-      restore(version.parent);
-    }
-  }
-  function redo() {
-    if (future.length) {
-      back([...past, draft]);
-      setDraft(future[0]);
-      forward(future.slice(1));
-      last.current = 0;
-    } else if (redoIndex >= 0) restore(redoIndex);
   }
   async function assetURL(key: string) {
     return urls.current[key] || (await api("/assets/" + key)).url;
   }
   useEffect(() => {
-    if (!context) return;
     let alive = true;
+    if (!context) {
+      guestMedia()
+        .then((rows) => {
+          if (!alive) return;
+          for (const { asset, file } of rows) urls.current[asset.id] = URL.createObjectURL(file);
+          setLibrary(rows.map((v) => v.asset));
+        })
+        .catch(() => report("Browser storage is unavailable. Export before leaving."))
+        .finally(() => alive && load(false));
+      return () => {
+        alive = false;
+      };
+    }
     async function start() {
       const [brand, assets, post]: [Profile, Asset[], Post | undefined] = await Promise.all([
         api("/brand"),
@@ -182,7 +164,14 @@ export function useStudio(id: string, mediaId: string) {
   );
   const previous = versions[version?.parent]?.design;
   const required = [
-    ...new Set([...currentIds, previous?.photo, previous?.logo, version?.design.photo, version?.design.logo]),
+    ...new Set([
+      ...extra,
+      ...currentIds,
+      previous?.photo,
+      previous?.logo,
+      version?.design.photo,
+      version?.design.logo,
+    ]),
   ];
   useEffect(() => {
     let alive = true;
@@ -216,57 +205,80 @@ export function useStudio(id: string, mediaId: string) {
     if (!owner) {
       const key = crypto.randomUUID();
       urls.current[key] = URL.createObjectURL(file);
-      return { id: key, mime: file.type, label: name };
+      const asset = { id: key, mime: file.type, label: name };
+      if (!context) await guestMedia(asset, file);
+      return asset;
     }
     return api("/studio/files?label=" + encodeURIComponent(name), file);
   }
-  function attach(files: File[]) {
-    if (files.length + refs.length > 8) return report("Use up to eight references.");
-    void run("Adding references", async () => {
-      const added: Asset[] = [];
-      for (const file of files) {
-        const body = file.name.match(/\.(txt|md)$/i) ? new Blob([file], { type: "text/plain" }) : file;
-        added.push(await upload(body, file.name));
-      }
-      setLibrary((old) => [...added, ...old]);
-      const photo = added.find((a) => a.mime.match(/^(image|video)/));
-      change(
-        photo && !d.photo ? { photo: photo.id, kind: photo.mime === "video/mp4" ? "video" : d.kind } : {},
-        [...refs, ...added.map((a) => a.id)],
-      );
-    });
-  }
   async function submit(
-    action: "generate" | "save" | "approve",
-    instruction = prompt,
-    regenerate = false,
+    action: "save" | "approve" | "generate",
+    source: Draft,
+    instruction: string,
+    parent: number,
+    orientation: Ratio,
     instagram = false,
+    regenerate = false,
+    prior = job,
+    iso?: string,
   ) {
-    if (!context || !owner || locked || busy) return;
-    await run(action === "approve" ? "Rendering approval media" : "Saving draft", async () => {
+    if (!context || !owner || locked) throw Error("Sign in as a business owner to send this brief.");
+    const controller = new AbortController();
+    stopRef.current = controller;
+    const signal = controller.signal;
+    const d = source.design;
+    progress(
+      action === "generate"
+        ? "Preparing brief"
+        : action === "approve"
+          ? "Rendering approval media"
+          : "Saving draft",
+    );
+    try {
       let output;
       if (action === "approve") {
-        const format = d.kind === "image" ? "jpg" : "mp4";
+        const fmt = d.kind === "image" ? "jpg" : "mp4";
         output = await upload(
-          await render(d, orientation, media, format, progress),
-          "Approved " + orientation + "." + format,
+          await render(d, orientation, media, fmt, progress),
+          "Approved " + orientation + "." + fmt,
         );
+      }
+      const refs = [...source.refs];
+      if (Array.from(instruction).length > 3000) {
+        const chars = Array.from(instruction);
+        const chunks = Math.ceil(chars.length / 8000);
+        if (refs.length + chunks > 8)
+          throw Error("This brief needs " + chunks + " attachment slots. Remove a reference to continue.");
+        for (let i = 0; i < chunks; i++) {
+          signal.throwIfAborted();
+          const file = await upload(
+            new Blob([chars.slice(i * 8000, (i + 1) * 8000).join("")], { type: "text/plain" }),
+            "Brief " + (i + 1) + " of " + chunks + ".txt",
+          );
+          refs.push(file.id);
+        }
+        instruction =
+          "Use the complete attached Brief 1 through " +
+          chunks +
+          " in order as my creative brief. Follow the brand rules.";
       }
       const response = await requestResponse(
         context.token,
         {
           method: "POST",
+          signal,
           body: JSON.stringify({
-            ...draft,
             action,
-            post_id: job?.id,
-            updated_at: job?.updated_at,
-            parent: index,
-            scheduled_at: when ? new Date(when).toISOString() : null,
+            design: d,
+            refs,
+            post_id: prior?.id,
+            updated_at: prior?.updated_at,
+            parent,
+            scheduled_at: iso ?? (when ? new Date(when).toISOString() : null),
             instruction: action === "generate" ? instruction : "",
             regenerate,
             render: output?.id,
-            orientation,
+            orientation: orientation === "landscape" ? "landscape" : "portrait",
             instagram,
           }),
         },
@@ -276,7 +288,7 @@ export function useStudio(id: string, mediaId: string) {
       let buffer = "";
       while (true) {
         const { done, value } = await reader.read();
-        if (done) throw Error("Connection closed early. Reload to check for a saved version.");
+        if (done) throw Error("Connection closed. Reopen the post to check its last version.");
         buffer += value;
         const lines = buffer.split("\n");
         buffer = lines.pop()!;
@@ -287,24 +299,24 @@ export function useStudio(id: string, mediaId: string) {
           if (event.phase) progress(event.phase);
           if (event.job) {
             const saved: Post = event.job;
+            setJob(saved);
             if (action === "approve") {
-              router.push("/calendar" + (when ? "?date=" + when.slice(0, 10) : ""));
-              return;
+              const date = localTime(saved.scheduled_at || iso) || when;
+              router.push("/calendar" + (date ? "?date=" + date.slice(0, 10) : ""));
+              return saved;
             }
             const studio = saved.result.studio!;
-            setJob(saved);
             restore(studio.current, studio.versions);
-            if (action === "generate") {
-              write("");
-              setLibrary(await api("/assets"));
-              setProfile(await api("/brand"));
-            }
-            if (!job) window.history.replaceState(window.history.state, "", "/studio?post=" + saved.id);
-            return;
+            if (action === "generate") setLibrary(await api("/assets"));
+            if (!prior) window.history.replaceState(window.history.state, "", "/studio?post=" + saved.id);
+            return saved;
           }
         }
       }
-    });
+    } finally {
+      stopRef.current = null;
+      progress("");
+    }
   }
   async function copyWithFiles() {
     const images: Record<string, string> = {};
@@ -325,30 +337,6 @@ export function useStudio(id: string, mediaId: string) {
     }
     await navigator.clipboard.writeText(JSON.stringify({ ...project, files_base64: images }, null, 2));
   }
-  function saveFile(f: Format, libraryOnly = false) {
-    return run("Preparing " + f.toUpperCase(), async () => {
-      const blob = await render(d, orientation, media, f, progress, { ...project, versions }, async () => {
-        const files: Record<string, Uint8Array> = {};
-        const all = new Set([
-          ...currentIds,
-          ...versions.flatMap((v) => [v.design.photo, v.design.logo, ...v.refs]),
-        ]);
-        for (const key of all) {
-          if (!key) continue;
-          const a = library.find((a) => a.id === key);
-          const res = await fetch(await assetURL(key));
-          if (!res.ok) throw Error("Could not include " + a?.label);
-          files["references/" + key + "." + (a?.mime === "text/plain" ? "txt" : a?.mime.split("/")[1])] =
-            new Uint8Array(await res.arrayBuffer());
-        }
-        return files;
-      });
-      if (libraryOnly) {
-        const asset = await upload(blob, d.headline || "Studio export");
-        setLibrary((old) => [asset, ...old]);
-      } else download(blob, "SyntaxAI-" + orientation + "-v" + Math.max(1, index + 1) + "." + f);
-    });
-  }
   return {
     d,
     refs,
@@ -368,28 +356,24 @@ export function useStudio(id: string, mediaId: string) {
     index,
     restore,
     version,
-    undo,
-    redo,
-    canUndo: !!past.length || version?.parent >= 0,
-    canRedo: !!future.length || redoIndex >= 0,
-    change,
     phase,
     busy,
     loading,
     error,
     report,
     submit,
-    saveFile,
-    attach,
     when,
     schedule,
     orientation,
     orient,
     copyWithFiles,
-    modified: !!past.length,
-    dirty:
-      !!past.length ||
-      index !== (job?.result?.studio?.current ?? -1) ||
-      when !== localTime(job?.scheduled_at),
+    include,
+    api,
+    assetURL,
+    upload,
+    setLibrary,
+    run,
+    progress,
+    stop: () => stopRef.current?.abort(),
   };
 }

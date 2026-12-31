@@ -1,878 +1,512 @@
 "use client";
-
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useState } from "react";
 import {
-  ArrowLeft,
-  ArrowUp,
-  BookOpen,
-  Braces,
-  CalendarDays,
-  Check,
-  ChevronDown,
-  CircleAlert,
+  Image as Photo,
+  GalleryHorizontalEnd,
+  PanelTop,
+  AlignLeft,
+  Clapperboard,
+  Video,
+  CalendarClock,
   Download,
-  File,
-  Film,
-  Image as Picture,
-  Layers,
-  LoaderCircle,
-  Maximize,
-  Minus,
-  PanelBottom,
-  PanelLeft,
-  PanelRight,
-  Paperclip,
-  PlaySquare,
   Plus,
-  Redo2,
-  RefreshCw,
-  RotateCcw,
-  Save,
-  Sparkles,
+  Minus,
+  ChevronDown,
+  Check,
+  PanelLeftClose,
+  PanelRightClose,
+  FolderOpen,
+  MessageSquare,
   Undo2,
+  Redo2,
+  FileUp,
+  MousePointer2,
+  Hand,
+  SquareDashed,
+  Brush,
+  Maximize,
+  CodeXml,
   X,
 } from "lucide-react";
-import { Generator } from "@/components/generator";
-import { Canvas } from "./canvas";
-import { useStudio } from "./useStudio";
-import { ContextPanel, Drawer, Inspector, Panel, Timeline, useLayout } from "./panels";
-import { type Layer, type Ratio, type Design, duration, ratios, seek } from "./design";
-import { type Format } from "./exports";
+import { type Editor, type Format, useEditor, formats, examples, names } from "./editor";
+import { ratios, dimensions } from "./design";
+import { Dialogs, stateLabel } from "./review";
+import { render } from "./exports";
+import { VideoWorkspace, VideoProperties } from "./timeline";
+import { Slides, PublishingProperties, NetworkSelect, Feed, Writing, caption } from "./publishing";
+import { Mini, Artboards, VersionStrip, Properties } from "./canvas";
+import { ExportDialog } from "./export-dialog";
+import { Conversation } from "./conversation";
+import { Menus, Split, Toggles, Modal } from "./panels";
+import "@fontsource/ibm-plex-sans/400.css";
+import "@fontsource/ibm-plex-sans/500.css";
+import "@fontsource/ibm-plex-sans/600.css";
 import "./studio.css";
 
 export default function StudioPage() {
   return (
     <Suspense>
-      <StudioRoute />
+      <Route />
     </Suspense>
   );
 }
-
-function StudioRoute() {
-  const params = useSearchParams();
-  const id = params.get("post") || "",
-    mediaId = params.get("media") || "";
-  return <Studio key={id + mediaId} id={id} mediaId={mediaId} />;
+function Route() {
+  const q = useSearchParams(),
+    id = q.get("post") || "",
+    asset = q.get("media") || "",
+    local = q.get("local") || "";
+  return <Workspace key={id + asset + local} id={id} asset={asset} local={local} />;
 }
-
-function Studio({ id, mediaId }: { id: string; mediaId: string }) {
-  const s = useStudio(id, mediaId),
-    ui = useLayout();
-  const { d, change, job, version, media, phase, prompt, owner, locked, busy, context } = s;
-  const [view, show] = useState("Both"),
-    [zoom, magnify] = useState(1);
-  const [layer, select] = useState<Layer>("headline");
-  const [drawer, open] = useState("");
-  const [menu, dropdown] = useState(false),
-    [pinned, pin] = useState(false);
-  const [instagram, delivery] = useState(false);
-  const [ignored, ignore] = useState(-1);
-  const [time, tick] = useState(0),
-    [playing, play] = useState(false);
-  const [space, measure] = useState({ w: 600, h: 460 });
-  const stage = useRef<HTMLDivElement>(null),
-    files = useRef<HTMLInputElement>(null);
-  const chat = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const left = ui.visible("assistant"),
-    right = ui.visible("inspector"),
-    bottom = ui.visible("caption");
-  const movie = d.kind !== "image";
-  const previous = s.modified ? version : s.versions[version?.parent];
-  const comparing = view === "Compare" && !!previous;
-  useEffect(() => {
-    if (view === "Compare" && !previous) show("Both");
-  }, [view, previous]);
-  const dual = view === "Both";
-  const orientation: Ratio =
-    view === "Landscape" ? "landscape" : view === "Portrait" ? "portrait" : s.orientation;
-  const wide = orientation === "landscape";
-  const room = Math.max(120, space.w - 44);
-  const height = Math.max(120, space.h - 94);
-  const stack = space.w < 420 && space.h > 340 && dual;
-  const base =
-    stack && dual
-      ? Math.min(room / 1.66, (height - 25) / 2.72)
-      : dual
-        ? Math.min((room - 26) / 2.66, height * 0.5625)
-        : Math.min((room - (comparing ? 26 : 0)) / (comparing ? 2 : 1), height * (wide ? 16 / 9 : 9 / 16));
-  const edit = !busy && !locked;
-  const canSubmit = edit && owner && !!s.profile;
-  const asset = (key: string) => s.library.find((a) => a.id === key);
-  const current = movie && d.photo ? media[d.photo] : null;
-  const suggestion = version?.suggestion && s.index !== ignored && edit;
-  const studioName = job?.input.brief || context?.business.name || "Untitled post";
-  const phases = [
-    "Reading brand and references",
-    "Writing copy and planning layout",
-    "Generating artwork",
-    "Encoding",
-  ];
-  const generated = s.records.some((r) => r.type === "image");
-  const writing = s.chain.some((v) => v.reply);
-  function scrub(t: number) {
-    play(false);
-    tick(t);
-  }
-  useEffect(() => {
-    const observer = new ResizeObserver(([entry]) =>
-      measure({ w: entry.contentRect.width, h: entry.contentRect.height }),
-    );
-    observer.observe(stage.current!);
-    return () => observer.disconnect();
-  }, []);
-  useEffect(() => {
-    if (chat.current) chat.current.scrollTop = chat.current.scrollHeight;
-  }, [s.index, phase, left]);
-  useEffect(() => {
-    scrub(0);
-  }, [s.index, d.kind]);
-  useEffect(() => {
-    if (busy) play(false);
-  }, [busy]);
-  useEffect(() => {
-    if (!(current instanceof HTMLVideoElement) || busy) return;
-    if (playing) {
-      current.loop = true;
-      void current.play().catch(() => play(false));
-    } else void seek(current, time).catch((e) => s.report(e.message));
-    return () => current.pause();
-  }, [current, playing, busy, playing ? 0 : time]);
-  useEffect(() => {
-    if (!playing) return;
-    const start = performance.now() - time * 1000;
-    let frame = 0;
-    function animate(now: number) {
-      tick(((now - start) / 1000) % duration(d));
-      frame = requestAnimationFrame(animate);
-    }
-    frame = requestAnimationFrame(animate);
-    return () => cancelAnimationFrame(frame);
-  }, [playing, d]);
-  useEffect(() => {
-    function close(e: PointerEvent) {
-      if (!menuRef.current?.contains(e.target as Node)) {
-        dropdown(false);
-        pin(false);
-      }
-    }
-    function keyboard(e: KeyboardEvent) {
-      if (e.key === "Escape") {
-        dropdown(false);
-        pin(false);
-        if (ui.focus) ui.maximize();
-      }
-      if (
-        !(e.ctrlKey || e.metaKey) ||
-        ["INPUT", "TEXTAREA", "SELECT"].includes((e.target as Element).tagName)
-      )
-        return;
-      if (e.key === "s" && owner && edit) {
-        e.preventDefault();
-        void s.submit("save");
-      }
-      if (e.key === "z" && !busy) {
-        e.preventDefault();
-        if (e.shiftKey) s.redo();
-        else s.undo();
-      }
-      if (e.key === "b") {
-        e.preventDefault();
-        ui.toggle("assistant");
-      }
-    }
-    window.addEventListener("pointerdown", close);
-    window.addEventListener("keydown", keyboard);
-    return () => {
-      window.removeEventListener("pointerdown", close);
-      window.removeEventListener("keydown", keyboard);
-    };
-  });
-  function choose(key: Layer) {
-    select(key);
-    if (!right && !ui.compact) ui.toggle("inspector");
-  }
-  function switchView(v: string) {
-    show(v);
-    if (v === "Portrait" || v === "Landscape") s.orient(v === "Portrait" ? "portrait" : "landscape");
-    magnify(1);
-  }
-  function send(text = prompt, again = false) {
-    if (!text.trim() || !canSubmit) return;
-    if (!left) ui.toggle("assistant");
-    void s.submit("generate", text, again);
-  }
-  function useAsset(key: string, mode: "logo" | "photo" | "reference") {
-    const refs = s.refs.includes(key) ? s.refs : [...s.refs, key];
-    if (refs.length > 8) {
-      open("");
-      s.report("Use up to eight references.");
+const icons = [Photo, GalleryHorizontalEnd, PanelTop, AlignLeft, Clapperboard, Video];
+function Workspace({ id, asset, local }: { id: string; asset: string; local: string }) {
+  const e = useEditor(id, asset, local);
+  const { s, mode, layout, viewport, focus, project, open, dialog, change, item, d } = e;
+  const left = !focus && (viewport < 860 ? e.drawer === "chat" : layout.chat),
+    right = !focus && (viewport < 1280 ? e.drawer === "properties" : layout.properties);
+  const [title, rename] = useState("");
+  function action(label: string) {
+    if (label === "Fullscreen") {
+      if (document.fullscreenElement) void document.exitFullscreen();
+      else
+        document
+          .querySelector(".studio")
+          ?.requestFullscreen()
+          .catch(() => e.tell("Fullscreen unavailable"));
       return;
     }
-    change(
-      mode === "reference"
-        ? {}
-        : mode === "logo"
-          ? { logo: key }
-          : { photo: key, kind: asset(key)?.mime === "video/mp4" ? "video" : d.kind },
-      refs,
-    );
-    open("");
-  }
-  const ratioOptions = (
-    <div className="row tabs">
-      {ratios.map((r) => (
-        <button key={r} aria-pressed={s.orientation === r} onClick={() => s.orient(r)}>
-          {r}
-        </button>
-      ))}
-    </div>
-  );
-  const formats: [Format, string][] = movie
-    ? [
-        ["mp4", "Video · MP4"],
-        ["png", "Cover · PNG"],
-      ]
-    : [
-        ["psd", "Layered Photoshop · PSD"],
-        ["png", "Image · PNG"],
-        ["jpg", "Image · JPG"],
-      ];
-  const options: [Format, string][] = [...formats, ["txt", "Caption · TXT"], ["zip", "Everything · ZIP"]];
-  const thumbnails = (keys: string[]) =>
-    keys.map((key) => {
-      const a = asset(key),
-        el = media[key];
-      return (
-        <div className="thumb" key={key} title={a?.label}>
-          <button onClick={() => open("References")} aria-label={a?.label}>
-            {el instanceof HTMLImageElement ? (
-              <img alt={a?.label} src={el.src} />
-            ) : a?.mime === "video/mp4" ? (
-              <Film />
-            ) : (
-              <File />
-            )}
-          </button>
-          {edit && (
-            <button
-              aria-label={"Remove " + a?.label}
-              onClick={() =>
-                change(
-                  { ...(d.photo === key ? { photo: null } : {}), ...(d.logo === key ? { logo: null } : {}) },
-                  s.refs.filter((v) => v !== key),
-                )
+    if (label === "Presentation mode") {
+      e.maximize(true);
+      action("Fullscreen");
+      return;
+    }
+    if (label === "Copy caption" || label === "Copy prompt")
+      return void e.copy(label === "Copy prompt" ? s.prompt : caption(e));
+    if (label === "Import assets") return e.input.current?.click();
+    if (label === "Copy as image") {
+      void render(d, item.ratio, s.media, "png", () => {})
+        .then((file) => navigator.clipboard.write([new ClipboardItem({ "image/png": file })]))
+        .then(() => e.tell("Copied image"))
+        .catch(() => e.tell("Clipboard blocked. Use Export to save a PNG."));
+      return;
+    }
+    if (["Cut", "Copy", "Paste"].includes(label)) {
+      const k = e.selection;
+      const text = k === "headline" || k === "detail" || k === "cta" ? k : null;
+      const update = (v: string) =>
+        text
+          ? e.editText(text, v)
+          : mode === "Text post"
+            ? e.commit({ writing: v }, "Paste text")
+            : change({ caption: v });
+      if (label === "Paste") {
+        navigator.clipboard
+          .read()
+          .then(async (data) => {
+            for (const entry of data) {
+              const type = entry.types.find((v) => v.startsWith("image/"));
+              if (type) {
+                e.attach([new File([await entry.getType(type)], "Clipboard.png", { type })]);
+                return;
               }
-            >
-              <X />
-            </button>
-          )}
-        </div>
+            }
+            update(await navigator.clipboard.readText());
+          })
+          .catch(() => e.tell("Paste from the clipboard inside the brief."));
+        return;
+      }
+      navigator.clipboard
+        .writeText(text ? d[text] : caption(e))
+        .then(() => {
+          if (label === "Cut") update("");
+          e.tell("Copied");
+        })
+        .catch(() => e.tell("Clipboard access unavailable"));
+      return;
+    }
+    if (label === "Make variants") {
+      e.count(2);
+      e.request("Create two distinct variations of the current " + mode.toLowerCase() + ". ");
+      return;
+    }
+    if (label === "Rename") rename(project.title);
+    if (label === "Save") {
+      if (s.owner && !s.locked) void e.save();
+      else e.tell(e.saved);
+      return;
+    }
+    if (label === "Resize for all platforms") {
+      e.display("All");
+      return;
+    }
+    if (label === "100%") {
+      const board = document.querySelector<HTMLElement>(".art");
+      if (board) e.scale((dimensions[item.ratio][0] / board.clientWidth) * e.zoom);
+      else e.tell("Open a visual to view actual pixels.");
+      return;
+    }
+    if (label === "Duplicate" || label.startsWith("New")) {
+      const uuid = crypto.randomUUID(),
+        key = e.scope + ".file." + uuid;
+      if (label === "Duplicate")
+        localStorage.setItem(
+          key,
+          JSON.stringify({ ...project, title: project.title + " copy", updated: Date.now() }),
+        );
+      location.assign(
+        "/studio?local=" +
+          uuid +
+          (label.includes(":") ? "&format=" + encodeURIComponent(label.split(":")[1]) : ""),
       );
-    });
-  function board(design: Design, r: Ratio, width: number, label: string, readOnly = false) {
-    return (
-      <Canvas
-        key={label}
-        design={design}
-        ratio={r}
-        width={width * zoom}
-        time={time}
-        label={label}
-        media={media}
-        select={choose}
-        change={edit && !readOnly ? change : undefined}
-      />
-    );
+      return;
+    }
+    open(label);
   }
-  const inspector = <Inspector d={d} time={time} change={change} selected={layer} select={select} />;
   return (
-    <main className="studio">
-      <header className="topbar">
-        <Link href="/" className="studio-brand">
-          Syntax<span>AI</span>
+    <main className="studio" data-theme={layout.theme}>
+      <Dialogs e={e} />
+      <header className="studio-top">
+        <Link href={s.context ? "/calendar" : "/"} title="Return to workspace">
+          <CodeXml />
+          SyntaxAI
         </Link>
-        <Link
-          href={context ? "/calendar" + (s.when ? "?date=" + s.when.slice(0, 10) : "") : "/"}
-          className="back"
-        >
-          <ArrowLeft />
-          {context ? "Calendar" : "Home"}
-        </Link>
-        <strong title={studioName}>{studioName}</strong>
-        <small>
-          {s.index < 0 ? "New" : "v" + (s.index + 1)}
-          {s.dirty ? " •" : ""}
-        </small>
-        <div className="row">
-          <button title="Undo" disabled={busy || !s.canUndo} onClick={s.undo}>
-            <Undo2 />
+        <Menus e={e} action={action} />
+        <div className="title">
+          <button title="Rename" onClick={() => action("Rename")}>
+            {project.title}
           </button>
-          <button title="Redo" disabled={busy || !s.canRedo} onClick={s.redo}>
-            <Redo2 />
-          </button>
+          <small>
+            <Check />
+            {e.saved}
+          </small>
         </div>
-        <div className="row layout-controls">
-          <button title="Toggle assistant" aria-pressed={left} onClick={() => ui.toggle("assistant")}>
-            <PanelLeft />
-          </button>
-          <button title="Toggle caption" aria-pressed={bottom} onClick={() => ui.toggle("caption")}>
-            <PanelBottom />
-          </button>
-          <button title="Toggle inspector" aria-pressed={right} onClick={() => ui.toggle("inspector")}>
-            <PanelRight />
-          </button>
-          <button title="Focus canvas" aria-pressed={ui.focus} onClick={ui.maximize}>
-            <Maximize />
-          </button>
-          <button title="Reset layout" onClick={ui.reset}>
-            <RotateCcw />
-          </button>
-        </div>
-        <button onClick={() => open("Context")} title="Context">
-          <Braces />
-          <span>Context</span>
+        <Toggles e={e} />
+        <button className="boxed" onClick={() => action("Export")}>
+          <Download />
+          Export
         </button>
-        <div
-          className="download"
-          ref={menuRef}
-          onMouseEnter={() => dropdown(true)}
-          onMouseLeave={() => {
-            if (!pinned) dropdown(false);
-          }}
-        >
-          <button
-            className="soft"
-            aria-expanded={menu}
-            title="Download"
-            onClick={() => {
-              pin(!pinned);
-              dropdown(!pinned);
-            }}
-          >
-            <Download />
-            <span>Download</span>
-            <ChevronDown />
-          </button>
-          {menu && (
-            <div className="export-menu">
-              <b>Download as</b>
-              {ratioOptions}
-              {options.map(([f, label]) => (
-                <button
-                  key={f}
-                  disabled={busy || (f === "txt" && !d.caption)}
-                  onClick={() => {
-                    dropdown(false);
-                    pin(false);
-                    void s.saveFile(f);
-                  }}
-                >
-                  <Download />
-                  {label}
-                </button>
-              ))}
-              {owner && (
-                <button
-                  disabled={busy}
-                  onClick={() => {
-                    dropdown(false);
-                    pin(false);
-                    void s.saveFile(movie ? "mp4" : "jpg", true);
-                  }}
-                >
-                  <Save />
-                  Save to library
-                </button>
-              )}
-            </div>
-          )}
-        </div>
+        <button className="primary" onClick={() => open("Schedule")}>
+          <CalendarClock />
+          Schedule
+        </button>
       </header>
+      {!focus && (
+        <div className="formats">
+          {formats.map((f, i) => {
+            const Icon = icons[i];
+            return (
+              <button key={f} aria-pressed={mode === f} onClick={() => e.switchTo(f)}>
+                <Icon />
+                {f}
+              </button>
+            );
+          })}
+          <div className="spacer" />
+          <button onClick={() => open("Approval status")}>{stateLabel(e)}</button>
+          <button onClick={() => open("Comments")}>
+            <MessageSquare />
+            Comments
+          </button>
+          <button onClick={() => open("Context")}>
+            <CodeXml />
+            Context
+          </button>
+        </div>
+      )}
       <div
-        className="workbench"
+        className="desk"
         style={{
           gridTemplateColumns:
-            (left && !ui.compact ? "min(" + ui.layout.left + "px,36vw) " : "") +
+            (left && viewport >= 860 ? layout.left + "px " : "") +
             "minmax(0,1fr)" +
-            (right && !ui.compact ? " min(" + ui.layout.right + "px,36vw)" : ""),
-          gridTemplateRows:
-            "minmax(0,1fr) " +
-            (bottom ? "min(" + Math.max(ui.layout.bottom, movie ? 142 : 90) + "px,38dvh)" : "0"),
+            (right && viewport >= 1280 ? " " + layout.right + "px" : ""),
         }}
       >
         {left && (
-          <aside className="assistant">
-            <div className="panel-title">
-              <Sparkles />
-              Design assistant
-              <button title="Minimize assistant" onClick={() => ui.toggle("assistant")}>
-                <Minus />
+          <aside className="conversation">
+            <header>
+              <h2>Conversation</h2>
+              <button title="Hide conversation · Ctrl B" onClick={() => e.toggle("chat")}>
+                <PanelLeftClose />
               </button>
-            </div>
-            <div className="messages" ref={chat}>
-              {job?.input.brief && job.input.brief !== s.chain.find((v) => v.instruction)?.instruction && (
-                <div className="brief">
-                  <b>Post brief</b>
-                  <p>{job.input.brief}</p>
-                  {job.result?.visual_brief && <p>{job.result.visual_brief}</p>}
-                </div>
-              )}
-              {job?.reason && <p className="warning">{job.reason}</p>}
-              {!s.chain.some((v) => v.reply) && (
-                <div className="intro">
-                  <div className="spark">
-                    <Sparkles />
-                  </div>
-                  <h2>{job ? "What would you change?" : "What are we making?"}</h2>
-                  <p>
-                    {owner
-                      ? "Describe the audience, the offer and the look. Attach a photo to guide the design."
-                      : "Edit and export here. Sign in as an owner to generate designs and save posts."}
-                  </p>
-                  {owner && !s.profile && !s.loading && <Link href="/brand">Set up your brand →</Link>}
-                  {!context && <Link href="/">Sign in →</Link>}
-                </div>
-              )}
-              {s.chain
-                .filter((v) => v.reply)
-                .map((v, i) => (
-                  <div className="turn" key={i}>
-                    <div className="user-text">{v.instruction}</div>
-                    {v.refs.length > 0 && <small>{v.refs.map((k) => asset(k)?.label).join(" · ")}</small>}
-                    <b>
-                      <Sparkles /> SyntaxAI
-                    </b>
-                    <p>{v.reply}</p>
-                  </div>
-                ))}
-              {phase && (
-                <div className="working">
-                  <LoaderCircle />
-                  {phase}
-                </div>
-              )}
-              {suggestion && (
-                <div className="suggestion">
-                  {version.suggestion}
-                  <div className="row">
-                    <button className="soft" onClick={() => send(version.suggestion)}>
-                      Apply
-                    </button>
-                    <button onClick={() => ignore(s.index)}>Ignore</button>
-                  </div>
-                </div>
-              )}
-            </div>
-            {ui.divider("left")}
+            </header>
+            <Conversation e={e} />
+            <Split e={e} side="left" />
           </aside>
         )}
-        <section className="stage">
-          <div className="stage-tools">
-            <div className="row tabs">
-              {["Both", "Portrait", "Landscape", "Compare"].map((v) => (
+        <section className="center">
+          {e.platform ? (
+            <>
+              <div className="strip spread">
+                {e.platform} preview<button onClick={() => e.preview("")}>Close preview</button>
+              </div>
+              <div className="stage">
+                {e.platform === "Instagram grid" ? (
+                  <ProfileGrid e={e} />
+                ) : (
+                  <Feed e={e} n={e.platform as typeof item.network} />
+                )}
+              </div>
+            </>
+          ) : mode === "Text post" ? (
+            <Writing e={e} />
+          ) : mode === "Social post" ? (
+            <>
+              <NetworkSelect e={e} />
+              <div className="stage">
+                <Feed e={e} />
+              </div>
+              <VersionStrip e={e} />
+            </>
+          ) : (
+            <>
+              <div className="toolbar">
                 <button
-                  key={v}
-                  aria-pressed={v === view}
-                  disabled={v === "Compare" && !previous}
-                  onClick={() => switchView(v)}
+                  title="Undo · Ctrl Z"
+                  disabled={e.versions[e.index].parent < 0}
+                  onClick={() => e.go(e.versions[e.index].parent)}
                 >
-                  {v}
+                  <Undo2 />
                 </button>
-              ))}
-            </div>
-            <div className="row">
-              <button title="Zoom out" onClick={() => magnify(Math.max(0.3, zoom - 0.1))}>
-                <Minus />
-              </button>
-              <small>{Math.round(zoom * 100)}%</small>
-              <button title="Zoom in" onClick={() => magnify(Math.min(4, zoom + 0.1))}>
-                <Plus />
-              </button>
-              <button onClick={() => magnify(1)}>Fit</button>
-            </div>
-          </div>
-          <div className="viewport" ref={stage}>
-            <div className={"boards" + (stack ? " stacked" : "")}>
-              {dual ? (
-                <>
-                  {board(d, "portrait", base, "Portrait")}
-                  {board(d, "landscape", base * 1.66, "Landscape")}
-                </>
-              ) : (
-                <>
-                  {comparing && board(previous.design, orientation, base, "Before", true)}
-                  {board(d, orientation, base, comparing ? "Current" : view)}
-                </>
-              )}
-            </div>
-          </div>
-          <div className="footnote">
-            {locked ? (
-              "Read only"
-            ) : ui.compact ? (
-              <button onClick={() => ui.toggle("inspector")}>
-                <Layers />
-                Edit selected layer
-              </button>
-            ) : (
-              "Click to edit · Drag to reposition"
-            )}
-          </div>
-        </section>
-        {right && (
-          <aside className="side">
-            <div className="panel-title">
-              <Layers />
-              Inspector
-              <button title="Minimize inspector" onClick={() => ui.toggle("inspector")}>
-                <Minus />
-              </button>
-            </div>
-            <div className="scroll">
-              <Panel name="Agents">
-                {["Brand context", "Copy & layout", "Artwork", "Video"].map((name, i) => {
-                  const active =
-                    !!phase &&
-                    (phase.startsWith(phases[i]) || (i === 1 && phase.startsWith("Checking copy")));
-                  const done = [
-                    writing || !!s.records.length,
-                    writing || !!job?.result?.records?.length,
-                    generated,
-                    false,
-                  ][i];
-                  return (
-                    <div className="agent" key={name}>
-                      {active ? <LoaderCircle /> : done ? <Check /> : <i />}
-                      {name}
-                      <small>
-                        {active ? "Working" : done ? "Complete" : i === 3 && movie ? "Local preview" : "Idle"}
-                      </small>
-                    </div>
-                  );
-                })}
-              </Panel>
-              {edit && (
-                <Panel key={layer} name="Layers">
-                  {inspector}
-                </Panel>
-              )}
-              <Panel name={"Versions · " + s.versions.length}>
-                {!s.versions.length && <p>Save or generate to start a history.</p>}
-                {s.versions.map((v, i) => (
-                  <button
-                    className="version"
-                    key={i}
-                    aria-pressed={s.index === i}
-                    disabled={busy}
-                    onClick={() => {
-                      if (!s.modified || window.confirm("Discard unsaved changes to switch versions?"))
-                        s.restore(i);
-                    }}
-                  >
-                    <strong>v{i + 1}</strong>
-                    <span>{v.label}</span>
-                    {v.parent >= 0 && v.parent !== i - 1 && <small>↳ v{v.parent + 1}</small>}
+                <button title="Redo · Ctrl Shift Z" disabled={e.redo < 0} onClick={() => e.go(e.redo)}>
+                  <Redo2 />
+                </button>
+                <i />
+                {["Select", "Pan", "Box", "Brush", "Comment"].map((v, i) => (
+                  <button title={v} key={v} aria-pressed={e.tool === v} onClick={() => e.choose(v)}>
+                    {i === 0 ? (
+                      <MousePointer2 />
+                    ) : i === 1 ? (
+                      <Hand />
+                    ) : i === 2 ? (
+                      <SquareDashed />
+                    ) : i === 3 ? (
+                      <Brush />
+                    ) : (
+                      <MessageSquare />
+                    )}
                   </button>
                 ))}
-              </Panel>
-              <Panel name="References">
-                <div className="thumbnails">
-                  {thumbnails(s.refs)}
-                  {edit && (
-                    <button title="Add reference" onClick={() => files.current?.click()}>
-                      <Plus />
-                    </button>
-                  )}
-                </div>
-                {edit && <button onClick={() => open("References")}>Browse files →</button>}
-              </Panel>
-              {owner && (
-                <Panel name="Media tools" initial={false}>
-                  <button onClick={() => open("Generate image")}>Generate image</button>
-                  <button onClick={() => open("Render reel")}>Render narrated reel</button>
-                </Panel>
-              )}
-            </div>
-            {ui.divider("right")}
-          </aside>
-        )}
-        {bottom && (
-          <div className="lower">
-            {ui.divider("bottom")}
-            <div className="type-choice">
-              <b>Output type</b>
-              <div className="row tabs">
-                {(["image", "video", "reel"] as Design["kind"][]).map((kind, i) => {
-                  const Icon = [Picture, Film, PlaySquare][i];
-                  return (
-                    <button
-                      key={kind}
-                      disabled={!edit}
-                      aria-pressed={d.kind === kind}
-                      onClick={() => {
-                        change({
-                          kind,
-                          scenes:
-                            kind !== "image" && !d.scenes.length
-                              ? [{ title: d.headline, seconds: 4 }]
-                              : d.scenes,
-                        });
-                        if (kind === "reel") s.orient("portrait");
-                      }}
+                <select
+                  className="view-select"
+                  aria-label="Canvas view"
+                  value={e.view}
+                  onChange={(x) => e.display(x.target.value)}
+                >
+                  {["Single", "Together", "All", "Side by side", "Overlay", "Variants"].map((v) => (
+                    <option
+                      disabled={
+                        v === "Variants"
+                          ? !item.variants.length
+                          : ["Side by side", "Overlay"].includes(v) && e.index === 0
+                      }
+                      key={v}
                     >
-                      <Icon />
-                      {kind}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            <div className="caption">
-              <div className="spread">
-                <b>Caption</b>
-                <small>{d.caption.length} / 2200</small>
-                <button title="Minimize caption" onClick={() => ui.toggle("caption")}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+                <div className="spacer" />
+                <button title="Zoom out · −" onClick={() => e.scale(Math.max(0.1, e.zoom - 0.2))}>
                   <Minus />
                 </button>
+                <button onClick={() => e.scale(1)} title="Fit · Shift 1">
+                  {e.zoom === 1 ? "Fit" : Math.round(e.zoom * 100) + "%"}
+                </button>
+                <button title="Zoom in · +" onClick={() => e.scale(Math.min(6, e.zoom + 0.2))}>
+                  <Plus />
+                </button>
+                <button title="Fit · Shift 1" onClick={() => e.scale(1)}>
+                  <Maximize />
+                </button>
               </div>
-              <textarea
-                readOnly={!edit}
-                aria-label="Caption"
-                placeholder="Write a caption or ask the assistant…"
-                maxLength={2200}
-                value={d.caption}
-                onChange={(e) => change({ caption: e.target.value })}
-              />
+              {e.movie ? (
+                <VideoWorkspace e={e} />
+              ) : mode === "Carousel" ? (
+                <Slides e={e} />
+              ) : (
+                <>
+                  <Artboards e={e} />
+                  {!focus && <VersionStrip e={e} />}
+                </>
+              )}
+            </>
+          )}
+        </section>
+        {right && (
+          <aside className="properties">
+            <header>
+              <h2>Properties</h2>
+              <button title="Hide properties · Ctrl Shift P" onClick={() => e.toggle("properties")}>
+                <PanelRightClose />
+              </button>
+            </header>
+            <div className="scroll">
+              {e.movie && <VideoProperties e={e} />}
+              {["Carousel", "Social post", "Text post"].includes(mode) && <PublishingProperties e={e} />}
+              {!["Social post", "Text post"].includes(mode) && <Properties e={e} />}
             </div>
-            {movie && (
-              <Timeline
-                d={d}
-                time={time}
-                change={change}
-                playing={playing}
-                scrub={scrub}
-                toggle={() => play(!playing)}
-              />
-            )}
-          </div>
+            <Split e={e} side="right" />
+          </aside>
         )}
       </div>
-      {s.error && (
-        <div className="alert" role="alert">
-          <CircleAlert />
-          {s.error}
-          <button aria-label="Dismiss" onClick={() => s.report("")}>
+      <input
+        aria-label="Upload references"
+        type="file"
+        accept="image/jpeg,image/png,image/webp,video/mp4,.pdf,.txt,.md"
+        hidden
+        ref={e.input}
+        multiple
+        onChange={(ev) => {
+          e.attach([...(ev.target.files || [])]);
+          ev.target.value = "";
+        }}
+      />
+      {dialog === "Export" && <ExportDialog e={e} />}
+      {dialog === "Version history" && (
+        <Modal title={dialog} close={() => open("")}>
+          {e.versions.map((v, i) => (
+            <div className="row" key={i}>
+              <small>
+                v{i + 1}
+                {v.parent >= 0 ? " ← v" + (v.parent + 1) : ""}
+              </small>
+              <input
+                aria-label={"Version " + (i + 1)}
+                value={v.name}
+                onChange={(x) => e.renameVersion(i, x.target.value)}
+              />
+              <button
+                onClick={() => {
+                  e.go(i);
+                  open("");
+                }}
+              >
+                Restore
+              </button>
+            </div>
+          ))}
+        </Modal>
+      )}
+      {dialog === "Assets" && (
+        <Modal title="Assets" close={() => open("")}>
+          <button
+            className="boxed"
+            onClick={() => {
+              open("");
+              e.input.current?.click();
+            }}
+          >
+            Upload files
+          </button>
+          {s.library.map((a) => (
+            <div className="spread" key={a.id}>
+              <span>{a.label}</span>
+              <button
+                disabled={item.refs.includes(a.id) || item.refs.length >= 8}
+                onClick={() => {
+                  e.commit({ refs: [...item.refs, a.id] }, "Attach asset");
+                  open("");
+                }}
+              >
+                Attach
+              </button>
+              {a.mime.startsWith("image") && (
+                <button
+                  onClick={() => {
+                    change({ logo: a.id });
+                    open("");
+                  }}
+                >
+                  Logo
+                </button>
+              )}
+              {/^(image|video)/.test(a.mime) && (
+                <button
+                  onClick={() => {
+                    change({ photo: a.id });
+                    open("");
+                  }}
+                >
+                  Background
+                </button>
+              )}
+            </div>
+          ))}
+        </Modal>
+      )}
+      {dialog === "Rename" && (
+        <Modal title="Rename" close={() => open("")}>
+          <form
+            onSubmit={(ev) => {
+              ev.preventDefault();
+              if (title.trim()) {
+                e.update({ title: title.trim() });
+                open("");
+              }
+            }}
+          >
+            <input
+              data-first
+              aria-label="Project name"
+              maxLength={90}
+              value={title}
+              onChange={(ev) => rename(ev.target.value)}
+            />
+            <button className="primary">Rename</button>
+          </form>
+        </Modal>
+      )}
+      {dialog === "Repurpose" && (
+        <Modal title={dialog} close={() => open("")}>
+          {formats.map((f) => (
+            <button
+              key={f}
+              onClick={() => {
+                e.switchTo(f, true);
+                open("");
+              }}
+            >
+              {f}
+            </button>
+          ))}
+        </Modal>
+      )}
+      {(e.toast || s.error) && (
+        <div className="notice" role="status">
+          {s.error || e.toast}
+          <button
+            title="Dismiss"
+            onClick={() => {
+              s.report("");
+              e.tell("");
+            }}
+          >
             <X />
           </button>
         </div>
       )}
-      {phase && !left && (
-        <div className="working">
-          <LoaderCircle />
-          {phase}
-        </div>
-      )}
-      <input
-        type="file"
-        multiple
-        hidden
-        ref={files}
-        aria-label="Upload references"
-        accept="image/jpeg,image/png,image/webp,video/mp4,application/pdf,.txt,.md"
-        onChange={(e) => {
-          if (e.target.files?.length) s.attach([...e.target.files]);
-          e.target.value = "";
-        }}
-      />
-      {!locked && (
-        <form
-          className="prompt"
-          onSubmit={(e) => {
-            e.preventDefault();
-            send();
-          }}
-        >
-          <button type="button" title="Attach" disabled={!edit} onClick={() => files.current?.click()}>
-            <Paperclip />
-            <span>Attach{s.refs.length ? " · " + s.refs.length : ""}</span>
-          </button>
-          {context && (
-            <button type="button" onClick={() => open("Brand kit")} title="Brand kit">
-              <BookOpen />
-              <span>Brand kit</span>
-            </button>
-          )}
-          <textarea
-            rows={1}
-            aria-label="Describe a change"
-            value={prompt}
-            maxLength={3000}
-            placeholder={owner ? "Describe a change…" : "Sign in to use the design assistant"}
-            disabled={!owner || busy}
-            onChange={(e) => s.write(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                send();
-              }
-            }}
-          />
-          <button className="send" disabled={!canSubmit || !prompt.trim()} title="Send">
-            <ArrowUp />
-          </button>
-        </form>
-      )}
-      <footer>
-        {owner && !locked && (
-          <label>
-            <CalendarDays />
-            <input
-              aria-label="Scheduled time"
-              type="datetime-local"
-              disabled={busy}
-              value={s.when}
-              onChange={(e) => s.schedule(e.target.value)}
-            />
-          </label>
-        )}
-        <small role="status">
-          <i />
-          {s.loading
-            ? "Loading"
-            : locked
-              ? job?.status || "Post unavailable"
-              : s.dirty
-                ? "Unsaved changes"
-                : job
-                  ? "In review"
-                  : owner
-                    ? "New draft"
-                    : "Local only"}
-        </small>
-        <div className="row">
-          {owner && !locked ? (
-            <>
-              <button disabled={busy} onClick={() => s.submit("save")}>
-                <Save />
-                Save draft
-              </button>
-              <button
-                disabled={!canSubmit}
-                onClick={() =>
-                  send(
-                    prompt ||
-                      [...s.chain].reverse().find((v) => v.instruction)?.instruction ||
-                      job?.input.brief ||
-                      "Rework this design with new imagery.",
-                    true,
-                  )
-                }
-              >
-                <RefreshCw />
-                Regenerate
-              </button>
-              <button
-                className="approve"
-                disabled={!canSubmit}
-                onClick={() => {
-                  delivery(false);
-                  open("Approve post");
-                }}
-              >
-                <Check />
-                Approve
-              </button>
-            </>
-          ) : (
-            <Link href={context ? "/reviews" : "/"}>{context ? "Back to reviews" : "Sign in"} →</Link>
-          )}
-        </div>
-      </footer>
-      {drawer && (
-        <Drawer name={drawer} close={() => open("")}>
-          {drawer === "Context" ? (
-            <ContextPanel records={s.records} project={s.project} copyFiles={s.copyWithFiles} />
-          ) : drawer === "Approve post" ? (
-            <>
-              <p>Choose the version to put on the calendar. Both layouts stay in Studio.</p>
-              {ratioOptions}
-              <p>{s.when ? new Date(s.when).toLocaleString() : "Today · now"}</p>
-              <p>{d.caption || "Add a caption before approving."}</p>
-              <label className="row">
-                <input type="checkbox" checked={instagram} onChange={(e) => delivery(e.target.checked)} />{" "}
-                Schedule Instagram delivery
-              </label>
-              <button
-                className="approve"
-                disabled={!d.caption.trim()}
-                onClick={() => {
-                  open("");
-                  void s.submit("approve", "", false, instagram);
-                }}
-              >
-                {instagram ? "Approve Instagram delivery" : "Approve and return to calendar"}
-              </button>
-            </>
-          ) : drawer === "Generate image" || drawer === "Render reel" ? (
-            <div className="workspace tools">
-              <Generator kind={drawer === "Render reel" ? "video" : "image"} />
-            </div>
-          ) : (
-            <>
-              {drawer === "Brand kit" &&
-                (s.profile ? (
-                  <>
-                    <pre>{JSON.stringify(s.profile.data, null, 2)}</pre>
-                    {s.profile.data.logo_id && (
-                      <button onClick={() => useAsset(s.profile!.data.logo_id!, "logo")}>
-                        Apply brand logo
-                      </button>
-                    )}
-                  </>
-                ) : (
-                  <Link href="/brand">Create brand profile →</Link>
-                ))}
-              <p>
-                Attach up to eight files. The assistant receives file names and up to 8,000 characters from
-                each text file or PDF. Artwork uses up to four images, including the current background. MP4
-                clips play as silent backgrounds.
-              </p>
-              {edit && (
-                <button
-                  onClick={() => {
-                    open("");
-                    files.current?.click();
-                  }}
-                >
-                  <Plus />
-                  Upload files
-                </button>
-              )}
-              {s.library.map((a) => (
-                <div key={a.id} className="file-row">
-                  <span>{a.label}</span>
-                  {edit && (
-                    <div className="row">
-                      {!s.refs.includes(a.id) && (
-                        <button onClick={() => useAsset(a.id, "reference")}>Reference</button>
-                      )}
-                      {a.mime.startsWith("image") && (
-                        <button onClick={() => useAsset(a.id, "logo")}>Logo</button>
-                      )}
-                      {/^(image|video)/.test(a.mime) && (
-                        <button onClick={() => useAsset(a.id, "photo")}>Background</button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </>
-          )}
-        </Drawer>
-      )}
     </main>
+  );
+}
+function ProfileGrid({ e }: { e: Editor }) {
+  const designs =
+    e.mode === "Carousel"
+      ? e.item.slides
+      : [
+          e.d,
+          ...e.item.variants,
+          ...e.versions
+            .slice(0, e.index)
+            .reverse()
+            .map((v) => v.item.design),
+        ];
+  return (
+    <div className="profile-grid">
+      {designs.slice(0, 9).map((d, i) => (
+        <Mini key={i} e={e} d={d} r="square" />
+      ))}
+    </div>
   );
 }

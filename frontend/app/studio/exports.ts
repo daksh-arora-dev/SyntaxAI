@@ -1,28 +1,40 @@
-import { type Design, type Media, type Ratio, paint, sheet, duration, seek, ratios } from "./design";
+import {
+  type Design,
+  type Media,
+  type Ratio,
+  paint,
+  sheet,
+  duration,
+  seek,
+  ratios,
+  sourceFrame,
+} from "./design";
 
-export type Format = "png" | "jpg" | "psd" | "mp4" | "txt" | "zip";
+export type Format = "png" | "jpg" | "psd" | "mp4" | "webp" | "mov" | "gif" | "txt" | "zip";
 
-async function movie(d: Design, ratio: Ratio, media: Media, progress: (s: string) => void) {
-  const { Output, Mp4OutputFormat, BufferTarget, CanvasSource, canEncodeVideo } = await import("mediabunny");
+async function movie(d: Design, ratio: Ratio, media: Media, progress: (s: string) => void, mov = false) {
+  const { Output, MovOutputFormat, Mp4OutputFormat, BufferTarget, CanvasSource, canEncodeVideo } =
+    await import("mediabunny");
   const canvas = sheet(ratio);
   if (!(await canEncodeVideo("avc", { width: canvas.width, height: canvas.height, bitrate: 3200000 })))
     throw Error("H.264 encoding unavailable. Open Studio in Chrome or Edge with hardware acceleration.");
   const target = new BufferTarget();
-  const output = new Output({ format: new Mp4OutputFormat(), target });
+  const output = new Output({ format: mov ? new MovOutputFormat() : new Mp4OutputFormat(), target });
   const source = new CanvasSource(canvas, { codec: "avc", bitrate: 3200000 });
   output.addVideoTrack(source, { frameRate: 24 });
-  const video = d.photo && media[d.photo];
+
   await output.start();
   try {
     const count = duration(d) * 24;
     for (let i = 0; i < count; i++) {
-      if (video instanceof HTMLVideoElement) await seek(video, i / 24);
+      const frame = sourceFrame(d, i / 24, media);
+      if (frame.video) await seek(frame.video, frame.time);
       paint(canvas, d, ratio, media, i / 24);
       await source.add(i / 24, 1 / 24);
       if (i % 6 === 0) progress("Encoding " + ratio + " · " + Math.round((100 * i) / count) + "%");
     }
     await output.finalize();
-    return new Blob([target.buffer!], { type: "video/mp4" });
+    return new Blob([target.buffer!], { type: mov ? "video/quicktime" : "video/mp4" });
   } catch (error) {
     await output.cancel();
     throw error;
@@ -36,6 +48,9 @@ export async function render(
   format: Format,
   progress: (s: string) => void,
   project?: unknown,
+  quality = 0.96,
+  factor = 1,
+  time = 0,
   files?: () => Promise<Record<string, Uint8Array>>,
 ): Promise<Blob> {
   if (format === "txt") return new Blob([d.caption], { type: "text/plain" });
@@ -59,12 +74,37 @@ export async function render(
     }
     return new Blob([new Uint8Array(zipSync(entries, { level: 0 }))], { type: "application/zip" });
   }
-  if (format === "mp4") return movie(d, ratio, media, progress);
+  if (format === "gif") {
+    const { GIFEncoder, quantize, applyPalette } = await import("gifenc");
+    const canvas = sheet(ratio),
+      scale = 420 / Math.max(canvas.width, canvas.height);
+    canvas.width = Math.round(canvas.width * scale);
+    canvas.height = Math.round(canvas.height * scale);
+    const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+    const gif = GIFEncoder();
+    for (let i = 0; i < duration(d) * 8; i++) {
+      const frame = sourceFrame(d, i / 8, media);
+      if (frame.video) await seek(frame.video, frame.time);
+      paint(canvas, d, ratio, media, i / 8);
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      const palette = quantize(data, 128);
+      gif.writeFrame(applyPalette(data, palette), canvas.width, canvas.height, { palette, delay: 125 });
+      if (i % 4 === 0) {
+        progress("GIF frame " + (i + 1) + " of " + duration(d) * 8);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+    gif.finish();
+    return new Blob([new Uint8Array(gif.bytes())], { type: "image/gif" });
+  }
+  if (format === "mp4" || format === "mov") return movie(d, ratio, media, progress, format === "mov");
   const canvas = sheet(ratio);
+  canvas.width *= factor;
+  canvas.height *= factor;
   const layers: { name: string; canvas: HTMLCanvasElement }[] = [];
-  const video = d.photo && media[d.photo];
-  if (video instanceof HTMLVideoElement) await seek(video, 0);
-  paint(canvas, d, ratio, media, 0, format === "psd" ? layers : undefined);
+  const frame = sourceFrame(d, time, media);
+  if (frame.video) await seek(frame.video, frame.time);
+  paint(canvas, d, ratio, media, time, format === "psd" ? layers : undefined);
   if (format === "psd") {
     const { writePsd } = await import("ag-psd");
     return new Blob([writePsd({ width: canvas.width, height: canvas.height, canvas, children: layers })], {
@@ -74,8 +114,8 @@ export async function render(
   return new Promise((resolve, reject) =>
     canvas.toBlob(
       (b) => (b ? resolve(b) : reject(Error("Image export failed."))),
-      format === "jpg" ? "image/jpeg" : "image/png",
-      0.96,
+      format === "jpg" ? "image/jpeg" : format === "webp" ? "image/webp" : "image/png",
+      quality,
     ),
   );
 }

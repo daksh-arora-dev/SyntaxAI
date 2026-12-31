@@ -1,137 +1,39 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, Copy, Minus, Pause, Play, Plus, X } from "lucide-react";
-import { duration, sceneAt, type Design, type Layer, type Trace } from "./design";
+import { X, Search, Check, PanelLeft, PanelRight, Maximize2, ChevronDown, Command } from "lucide-react";
+import { type Editor, formats, names, platforms } from "./editor";
+import { ratios } from "./design";
 
-const defaults = { left: 286, right: 250, bottom: 125, assistant: true, inspector: true, caption: true };
-export function useLayout() {
-  const [layout, set] = useState(defaults);
-  const [compact, narrow] = useState(false);
-  const [mobile, open] = useState("");
-  const [focus, focusOn] = useState(false);
-  const [loaded, ready] = useState(false);
-  useEffect(() => {
-    try {
-      set({ ...defaults, ...JSON.parse(localStorage.getItem("studio.panels") || "{}") });
-    } catch {}
-    function resize() {
-      narrow(innerWidth < 960);
-    }
-    resize();
-    window.addEventListener("resize", resize);
-    ready(true);
-    return () => window.removeEventListener("resize", resize);
-  }, []);
-  useEffect(() => {
-    if (loaded)
-      try {
-        localStorage.setItem("studio.panels", JSON.stringify(layout));
-      } catch {}
-  }, [loaded, layout]);
-  const visible = (k: "assistant" | "inspector" | "caption") =>
-    !focus && (compact && k !== "caption" ? mobile === k : layout[k]);
-  function toggle(k: "assistant" | "inspector" | "caption") {
-    focusOn(false);
-    if (compact && k !== "caption") open(mobile === k ? "" : k);
-    else set((v) => ({ ...v, [k]: !v[k] }));
-  }
-  function divider(key: "left" | "right" | "bottom") {
-    const vertical = key !== "bottom";
-    const min = vertical ? 220 : 90;
-    function adjust(value: number) {
-      const max = vertical ? Math.min(530, innerWidth * 0.36) : Math.max(90, innerHeight * 0.46);
-      set((v) => ({ ...v, [key]: Math.max(min, Math.min(max, value)) }));
-    }
-    return (
-      <div
-        role="separator"
-        tabIndex={0}
-        aria-label={"Resize " + key}
-        aria-valuenow={layout[key]}
-        aria-orientation={vertical ? "vertical" : "horizontal"}
-        className={"divider " + key}
-        onDoubleClick={() => adjust(defaults[key])}
-        onKeyDown={(e) => {
-          if (e.key.startsWith("Arrow")) {
-            e.preventDefault();
-            adjust(
-              layout[key] +
-                (["ArrowRight", "ArrowDown"].includes(e.key) ? 16 : -16) * (key === "left" ? 1 : -1),
-            );
-          }
-        }}
-        onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId);
-          const start = vertical ? e.clientX : e.clientY;
-          const el = e.currentTarget;
-          el.onpointermove = (ev) =>
-            adjust(layout[key] + ((vertical ? ev.clientX : ev.clientY) - start) * (key === "left" ? 1 : -1));
-          el.onlostpointercapture = () => {
-            el.onpointermove = null;
-          };
-        }}
-      />
-    );
-  }
-  return {
-    layout,
-    visible,
-    toggle,
-    compact,
-    focus,
-    divider,
-    reset: () => {
-      set(defaults);
-      focusOn(false);
-      open("");
-    },
-    maximize: () => {
-      focusOn(!focus);
-      open("");
-    },
-  };
-}
-
-export function Panel({
-  name,
+export function Modal({
+  title,
+  close,
   children,
-  initial = true,
+  wide = false,
 }: {
-  name: string;
+  title: string;
+  close: () => void;
   children: ReactNode;
-  initial?: boolean;
+  wide?: boolean;
 }) {
-  const [expanded, set] = useState(initial);
-  return (
-    <section className="fold">
-      <button className="panel-title" aria-expanded={expanded} onClick={() => set(!expanded)}>
-        <ChevronDown size={14} style={{ transform: expanded ? "" : "rotate(-90deg)" }} />
-        {name}
-      </button>
-      {expanded && <div className="inside">{children}</div>}
-    </section>
-  );
-}
-
-export function Drawer({ name, close, children }: { name: string; close: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const el = ref.current!;
     el.showModal();
+    el.querySelector<HTMLElement>("[data-first]")?.focus();
     return () => el.close();
   }, []);
   return (
     <dialog
-      className="studio-drawer"
+      className={wide ? "wide" : ""}
       ref={ref}
       onCancel={close}
       onClick={(e) => {
         if (e.target === ref.current) close();
       }}
     >
-      <div>
+      <div className="dialog-body">
         <header>
-          <strong>{name}</strong>
-          <button onClick={close} aria-label="Close">
+          <h2>{title}</h2>
+          <button title="Close · Esc" aria-label="Close" onClick={close}>
             <X />
           </button>
         </header>
@@ -140,274 +42,252 @@ export function Drawer({ name, close, children }: { name: string; close: () => v
     </dialog>
   );
 }
-
-function CopyButton({ value, title = "Copy" }: { value: unknown; title?: string }) {
-  const [label, set] = useState(title);
+export function Split({ e, side }: { e: Editor; side: "left" | "right" }) {
+  const drag = useRef({ x: 0, value: 0 });
+  const left = side === "left",
+    min = left ? 320 : 240,
+    max = left ? 640 : 400;
+  function set(x: number) {
+    e.arrange({ [side]: Math.round(Math.max(min, Math.min(x, max))) });
+  }
   return (
-    <button
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(
-            typeof value === "string" ? value : JSON.stringify(value, null, 2),
-          );
-          set("Copied");
-        } catch {
-          set("Copy blocked");
-        }
-        setTimeout(() => set(title), 1800);
+    <div
+      className={"split " + side}
+      role="separator"
+      aria-label={left ? "Resize conversation" : "Resize properties"}
+      tabIndex={0}
+      aria-orientation="vertical"
+      aria-valuenow={e.layout[side]}
+      aria-valuemin={min}
+      aria-valuemax={max}
+      onPointerDown={(ev) => {
+        ev.currentTarget.setPointerCapture(ev.pointerId);
+        drag.current = { x: ev.clientX, value: e.layout[side] };
       }}
-    >
-      {label === "Copied" ? <Check /> : <Copy />}
-      {label}
-    </button>
+      onPointerMove={(ev) => {
+        if (ev.currentTarget.hasPointerCapture(ev.pointerId))
+          set(drag.current.value + (ev.clientX - drag.current.x) * (left ? 1 : -1));
+      }}
+      onDoubleClick={() => set(left ? 400 : 280)}
+      onKeyDown={(ev) => {
+        if (["ArrowRight", "ArrowLeft"].includes(ev.key))
+          set(e.layout[side] + (ev.key === "ArrowRight" ? 16 : -16) * (left ? 1 : -1));
+      }}
+    />
   );
 }
-export function ContextPanel({
-  records,
-  project,
-  copyFiles,
-}: {
-  records: Trace[];
-  project: Record<string, unknown>;
-  copyFiles: () => Promise<void>;
-}) {
-  const [copy, setCopy] = useState("Copy with image inputs");
-  const [tab, set] = useState("Chat AI");
-  const selected = records.filter((r) => r.type === (tab === "Chat AI" ? "chat" : "image"));
-  const sections: [string, unknown][] =
-    tab === "Project"
-      ? Object.entries(project).filter(([key]) => key !== "requests")
-      : tab === "Video"
-        ? [["Browser renderer · no video model request", project.renderer]]
-        : selected.flatMap((r, i) => {
-            const items: [string, unknown][] = [["Request " + (i + 1), r.request]];
-            if (r.type === "chat") {
-              const messages = r.request.messages as { content: string }[];
-              if (messages) {
-                items.push(["System prompt", messages[0].content]);
-                try {
-                  items.push(...Object.entries(JSON.parse(messages[1].content)));
-                } catch {}
-              }
-            }
-            if (r.response) items.push(["Response", r.response]);
-            return items;
-          });
+type Entry = [string, () => void, string?, boolean?];
+export function Menus({ e, action }: { e: Editor; action: (name: string) => void }) {
+  const [menu, set] = useState(""),
+    [query, filter] = useState("");
+  const ref = useRef<HTMLElement>(null);
+  const { toggle, layout, arrange, open, scale, go } = e;
+  const list = (labels: string[]): Entry[] => labels.map((label) => [label, () => action(label)]);
+  const groups: Record<string, Entry[]> = {
+    File: [
+      ...list(["New", "Open", "Duplicate", "Rename", "Version history", "Import assets", "Save", "Export"]),
+    ],
+    Edit: [
+      ["Undo", () => go(e.versions[e.index].parent), "Ctrl Z"],
+      ["Redo", () => go(e.redo), "Ctrl Shift Z"],
+      ...list(["Cut", "Copy", "Paste", "Copy as image", "Copy caption", "Copy prompt", "Find in text"]),
+    ],
+    View: [
+      ["Conversation", () => toggle("chat"), "Ctrl B", layout.chat],
+      ["Properties", () => toggle("properties"), "Ctrl Shift P", layout.properties],
+      ["Focus mode", () => e.maximize(!e.focus), "Shift F", e.focus],
+      ...list(["Fullscreen", "Presentation mode"]),
+      ["Zoom in", () => scale(Math.min(e.zoom + 0.2, 6)), "+"],
+      ["Zoom out", () => scale(Math.max(0.1, e.zoom - 0.2)), "−"],
+      ["Fit", () => scale(1), "Shift 1"],
+      ...list(["100%"]),
+      ...ratios.map(
+        (r): Entry => [
+          names[r],
+          () => {
+            e.commit({ ratio: r }, "Resize");
+            e.display("Single");
+          },
+          "",
+          e.item.ratio === r,
+        ],
+      ),
+      ...["Single", "Together", "Side by side", "Overlay"].map(
+        (v): Entry => [v, () => e.display(v), "", e.view === v],
+      ),
+      ...[...platforms, "Instagram grid"].map(
+        (v): Entry => [v + " preview", () => e.preview(e.platform === v ? "" : v), "", v === e.platform],
+      ),
+      ...(["safe", "grid", "rulers"] as const).map(
+        (v): Entry => [
+          v === "safe" ? "Safe zones" : v === "grid" ? "Grid" : "Rulers",
+          () => arrange({ [v]: !layout[v] }),
+          "",
+          layout[v],
+        ],
+      ),
+      ...["Canvas", "Checkerboard", "Dark", "Light"].map(
+        (v): Entry => [v + " backdrop", () => arrange({ backdrop: v }), "", layout.backdrop === v],
+      ),
+      [
+        "Light theme",
+        () => arrange({ theme: layout.theme === "dark" ? "light" : "dark" }),
+        "",
+        layout.theme === "light",
+      ],
+      ["Reset layout", e.reset],
+    ],
+    Create: [
+      ...formats.map((v): Entry => ["New " + v.toLowerCase(), () => action("New:" + v)]),
+      ...list(["Repurpose", "Resize for all platforms", "Make variants"]),
+      ...(e.s.owner ? list(["Generate image", "Narrated reel"]) : []),
+    ],
+    Review: list([
+      "Comments",
+      "Approval status",
+      "Spelling",
+      "Caption length",
+      "Brand consistency",
+      "Unsupported claims",
+      "Accessibility",
+    ]),
+    Help: list(["Shortcuts", "Command palette", "Prompt examples"]),
+  };
+  useEffect(() => {
+    function outside(ev: PointerEvent) {
+      if (!ref.current?.contains(ev.target as Node)) set("");
+    }
+    function keys(ev: KeyboardEvent) {
+      if (ev.key === "Escape") {
+        set("");
+        if (!e.dialog) {
+          e.reveal("");
+          e.maximize(false);
+          e.preview("");
+        }
+      }
+      if (e.dialog) return;
+      if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && ev.key.toLowerCase() === "p") {
+        ev.preventDefault();
+        toggle("properties");
+        return;
+      }
+      const mod = ev.ctrlKey || ev.metaKey;
+      if (mod && ["k", "s", "b"].includes(ev.key.toLowerCase())) {
+        ev.preventDefault();
+        if (ev.key === "b") toggle("chat");
+        else action(ev.key === "s" ? "Save" : "Command palette");
+        return;
+      }
+      if ((ev.target as Element).closest("input,textarea,select,[contenteditable]")) return;
+      if (mod && ev.key.toLowerCase() === "z") {
+        ev.preventDefault();
+        go(ev.shiftKey ? e.redo : e.versions[e.index].parent);
+      }
+      if (mod && ["c", "x", "v"].includes(ev.key) && !window.getSelection()?.toString()) {
+        ev.preventDefault();
+        action(ev.key === "c" ? "Copy" : ev.key === "v" ? "Paste" : "Cut");
+      }
+      if (ev.shiftKey && ev.code === "Digit1") scale(1);
+      if (ev.shiftKey && ev.code === "KeyF") e.maximize(!e.focus);
+      if (ev.key === "+" || ev.key === "=") scale(Math.min(e.zoom + 0.2, 6));
+      if (ev.key === "-") scale(Math.max(0.1, e.zoom - 0.2));
+      if (ev.code === "Space" && e.movie && !(ev.target as Element).closest("button")) {
+        ev.preventDefault();
+        e.play(!e.playing);
+      }
+    }
+    document.addEventListener("pointerdown", outside);
+    window.addEventListener("keydown", keys);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      window.removeEventListener("keydown", keys);
+    };
+  });
+  function entry([label, fn, key, active]: Entry) {
+    return (
+      <button
+        key={label}
+        onClick={() => {
+          set("");
+          open("");
+          filter("");
+          fn();
+        }}
+      >
+        <span>{label}</span>
+        {active ? <Check /> : <kbd>{key}</kbd>}
+      </button>
+    );
+  }
   return (
     <>
-      <div className="row tabs">
-        {["Chat AI", "Image AI", "Video", "Project"].map((t) => (
-          <button key={t} aria-pressed={tab === t} onClick={() => set(t)}>
-            {t}
-          </button>
-        ))}
-      </div>
-      <p>
-        Requests on this branch appear in order. Binary inputs are identified by asset ID and SHA-256. Project
-        includes unsent edits.
-      </p>
-      <div className="row">
-        <CopyButton value={project} title="Copy all" />
-        {records.some((v) => v.type === "image") && (
-          <button
-            onClick={async () => {
-              setCopy("Preparing…");
-              try {
-                await copyFiles();
-                setCopy("Copied with files");
-              } catch {
-                setCopy("Copy failed · retry");
-              }
-            }}
-          >
-            {copy}
-          </button>
-        )}
-      </div>
-      {!sections.length && <p>No recorded requests for this model.</p>}
-      {sections.map(([k, v], i) => (
-        <div key={tab + i} className="request-section">
-          <div className="spread">
-            <strong>{k}</strong>
-            <CopyButton value={v} />
+      <nav
+        ref={ref}
+        onKeyDown={(ev) => {
+          if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+            ev.preventDefault();
+            const options = Array.from(ref.current!.querySelectorAll<HTMLButtonElement>(".menu button"));
+            options[
+              (options.indexOf(ev.target as HTMLButtonElement) +
+                (ev.key === "ArrowDown" ? 1 : -1) +
+                options.length) %
+                options.length
+            ]?.focus();
+          }
+        }}
+      >
+        {Object.keys(groups).map((name) => (
+          <div key={name}>
+            <button
+              aria-expanded={menu === name}
+              onMouseEnter={() => menu && set(name)}
+              onClick={() => set(menu === name ? "" : name)}
+            >
+              {name}
+            </button>
+            {menu === name && <div className="menu">{groups[name].map(entry)}</div>}
           </div>
-          <pre>{typeof v === "string" ? v : JSON.stringify(v, null, 2)}</pre>
-        </div>
-      ))}
+        ))}
+      </nav>
+      {e.dialog === "Command palette" && (
+        <Modal title="Command palette" close={() => open("")}>
+          <input
+            data-first
+            placeholder="Search commands"
+            value={query}
+            onChange={(ev) => filter(ev.target.value)}
+            onKeyDown={(ev) => {
+              if (ev.key === "Enter")
+                ev.currentTarget.parentElement?.querySelector<HTMLButtonElement>(".commands button")?.click();
+            }}
+          />
+          <div className="commands">
+            {Object.values(groups)
+              .flat()
+              .filter(([v]) => v.toLowerCase().includes(query.toLowerCase()))
+              .map(entry)}
+          </div>
+        </Modal>
+      )}
     </>
   );
 }
-
-export function Inspector({
-  d,
-  change,
-  selected,
-  select,
-  time,
-}: {
-  d: Design;
-  change: (p: Partial<Design>) => void;
-  selected: Layer;
-  select: (key: Layer) => void;
-  time: number;
-}) {
-  const index = d.kind === "image" ? -1 : sceneAt(d, time).i;
-  const scene = selected === "headline" && index !== -1;
+export function Toggles({ e }: { e: Editor }) {
   return (
-    <div className="inspector">
-      <select aria-label="Layer" value={selected} onChange={(e) => select(e.target.value as Layer)}>
-        <option value="headline">{index === -1 ? "Headline" : "Scene title"}</option>
-        <option value="detail">Detail</option>
-        <option value="cta">Button text</option>
-        <option value="photo">Background</option>
-        <option value="logo">Logo</option>
-      </select>
-      {selected === "photo" || selected === "logo" ? (
-        <>
-          {d[selected] && <button onClick={() => change({ [selected]: null })}>Remove {selected}</button>}
-          <label>
-            Shade {d.shade}%
-            <input
-              type="range"
-              max={95}
-              value={d.shade}
-              onChange={(e) => change({ shade: +e.target.value })}
-            />
-          </label>
-        </>
-      ) : (
-        <>
-          <textarea
-            aria-label="Layer text"
-            placeholder={"Add " + selected}
-            value={scene ? d.scenes[index].title : d[selected]}
-            maxLength={selected === "cta" ? 60 : selected === "detail" ? 240 : 160}
-            onChange={(e) =>
-              change(
-                scene
-                  ? { scenes: d.scenes.map((s, i) => (i === index ? { ...s, title: e.target.value } : s)) }
-                  : { [selected]: e.target.value },
-              )
-            }
-          />
-          <div className="row tabs">
-            {(["left", "center", "right"] as const).map((align) => (
-              <button key={align} onClick={() => change({ align })} aria-pressed={align === d.align}>
-                {align}
-              </button>
-            ))}
-          </div>
-          <label>
-            Headline size {d.size}%
-            <input
-              type="range"
-              min={40}
-              max={180}
-              value={d.size}
-              onChange={(e) => change({ size: +e.target.value })}
-            />
-          </label>
-        </>
-      )}
-      <div className="spread">
-        {(["ink", "accent", "background"] as const).map((key) => (
-          <label key={key}>
-            <input type="color" value={d[key]} onChange={(e) => change({ [key]: e.target.value })} />
-            {key}
-          </label>
-        ))}
-      </div>
-      {!!Object.keys(d.positions).length && (
-        <button onClick={() => change({ positions: {} })}>Reset positions</button>
-      )}
-    </div>
-  );
-}
-
-export function Timeline({
-  d,
-  change,
-  time,
-  scrub,
-  playing,
-  toggle,
-}: {
-  d: Design;
-  change: (d: Partial<Design>) => void;
-  time: number;
-  scrub: (t: number) => void;
-  playing: boolean;
-  toggle: () => void;
-}) {
-  const current = sceneAt(d, time).i,
-    scenes = d.scenes;
-  return (
-    <div className="timeline">
-      <button aria-label={playing ? "Pause" : "Play"} onClick={toggle}>
-        {playing ? <Pause /> : <Play />}
-        {time.toFixed(1)}s
+    <div className="row">
+      <button title="Command palette · Ctrl K" onClick={() => e.open("Command palette")}>
+        <Command />
       </button>
-      <input
-        type="range"
-        aria-label="Playhead"
-        min={0}
-        max={duration(d)}
-        step={0.01}
-        value={time}
-        onChange={(e) => scrub(+e.target.value)}
-      />
-      {scenes.map((s, i) => (
-        <button
-          key={i}
-          aria-pressed={current === i}
-          onClick={() => scrub(scenes.slice(0, i).reduce((n, j) => n + j.seconds, 0))}
-        >
-          S{i + 1} {s.title.slice(0, 14)}
-        </button>
-      ))}
-      {scenes[current] && (
-        <>
-          <input
-            type="number"
-            aria-label="Scene duration in seconds"
-            value={scenes[current].seconds}
-            min={1}
-            max={15}
-            onChange={(e) => {
-              change({
-                scenes: scenes.map((s, i) =>
-                  current === i
-                    ? { ...s, seconds: Math.min(15, Math.max(1, Math.floor(+e.target.value))) }
-                    : s,
-                ),
-              });
-              scrub(sceneAt(d, time).start);
-            }}
-          />
-          s
-        </>
-      )}
-      <button
-        disabled={scenes.length >= 8}
-        aria-label="Add scene"
-        onClick={() => {
-          change({ scenes: [...scenes, { title: d.headline, seconds: 3 }] });
-          scrub(scenes.length ? duration(d) : 0);
-        }}
-      >
-        <Plus />
+      <button title="Conversation · Ctrl B" onClick={() => e.toggle("chat")}>
+        <PanelLeft />
       </button>
-      {scenes.length > 1 && (
-        <button
-          aria-label="Remove scene"
-          onClick={() => {
-            change({ scenes: scenes.filter((_, i) => i !== current) });
-            scrub(0);
-          }}
-        >
-          <Minus />
-        </button>
-      )}
+      <button title="Properties · Ctrl Shift P" onClick={() => e.toggle("properties")}>
+        <PanelRight />
+      </button>
+      <button title="Focus mode · Shift F" onClick={() => e.maximize(!e.focus)}>
+        <Maximize2 />
+      </button>
     </div>
   );
 }

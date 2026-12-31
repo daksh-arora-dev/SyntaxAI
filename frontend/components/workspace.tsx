@@ -194,7 +194,7 @@ function BusinessWorkspace({ session, onExpired, children }: {
   }
 
   if (pathname === "/studio") return <BusinessContext.Provider key={active.id}
-    value={{ business: active, token: session.access_token }}>{children}</BusinessContext.Provider>;
+    value={{ business: active, token: session.access_token, userId: session.user.id }}>{children}</BusinessContext.Provider>;
 
   return (
     <>
