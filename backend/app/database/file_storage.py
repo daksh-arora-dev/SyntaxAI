@@ -17,7 +17,8 @@ async def image_bytes(db, asset_id):
 class FileStorage:
     async def save_asset(self, content, mime, label, visual=None):
         item_id = str(uuid4())
-        suffix = {"image/jpeg": "jpg", "video/mp4": "mp4", "image/png": "png"}[mime]
+        suffix = {"image/jpeg": "jpg", "video/mp4": "mp4", "image/png": "png",
+                  "application/pdf": "pdf", "text/plain": "txt"}[mime]
         path = f"{self.id}/{item_id}.{suffix}"
         await service_request("POST", "/storage/v1/object/marketing-assets/" + path,
                               headers={"Content-Type": mime}, content=content)

@@ -10,6 +10,7 @@ from .api import (
     customer_routes,
     dashboard_routes,
     memory_routes,
+    studio_routes,
 )
 from .config import settings
 
@@ -25,6 +26,7 @@ app.include_router(brand_routes.router)
 app.include_router(campaign_routes.router)
 app.include_router(approval_routes.router)
 app.include_router(memory_routes.router)
+app.include_router(studio_routes.router)
 app.include_router(dashboard_routes.router)
 app.include_router(customer_routes.router)
 

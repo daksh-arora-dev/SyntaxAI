@@ -9,6 +9,7 @@ from ..database.database_operations import Store
 from ..database.supabase_client import rpc
 from ..workflows.orchestrator import run_job
 from .failure_recovery import failure
+from .generation_scheduler import schedule_drafts
 from .scheduled_delivery import deliver
 from .system_monitoring import expire_data, log
 
@@ -47,7 +48,7 @@ async def poll(function, handler):
 async def main():
     if not settings.supabase_url or not settings.supabase_secret_key.get_secret_value():
         raise SystemExit("Set SUPABASE_URL and SUPABASE_SECRET_KEY in backend/.env")
-    loops = [poll("claim_marketing", process), expire_data()]
+    loops = [poll("claim_marketing", process), schedule_drafts(), expire_data()]
     if settings.enable_delivery:
         loops.append(poll("claim_delivery", deliver))
     await asyncio.gather(*loops)

@@ -55,12 +55,17 @@ export function JobCard({ job, refresh, assets, onSelect }: {
       <span className="status" data-state={status}>{status}</span>
       <small>{input.channel || kind} · {new Date(job.created_at).toLocaleString()}</small>
     </div>
+    {kind === "post" && ["ready","review","blocked","escalated","approved","sent"].includes(status) &&
+      <Link className="primary" href={"/studio?post=" + job.id}>{["approved","sent"].includes(status) ? "View design" : "Review"} →</Link>}
+    {status === "ready" && (kind === "image" || kind === "video") && result?.asset_id &&
+      <Link className="primary" href={"/studio?media=" + result.asset_id}>Open in Studio →</Link>}
     {input.brief && <p className="prose-text">{input.brief}</p>}
     {busyStates.includes(status) && <small>{status === "queued" ? "Waiting for the Python worker." : "Processing…"} This list refreshes automatically.</small>}
     {status === "uncertain" && <p className="failure">Check Instagram before publishing again. Delivery could not be confirmed.</p>}
     {job.reason && <p className="failure">{job.reason}</p>}
     {result?.classification && <small>{result.classification.intent} · {result.classification.sentiment}</small>}
-    {result?.text && <blockquote>{result.text}</blockquote>}
+    {result?.text && <blockquote>{kind==="post" && ["ready","review","blocked","escalated","approved","sent"].includes(status)
+      ? <Link href={"/studio?post="+job.id}>{result.text}</Link> : result.text}</blockquote>}
     {result?.visual_brief && <small>{result.visual_brief}</small>}
     {assetId && <AssetPreview id={assetId} video={(result?.mime ?? assets?.find(a => a.id === assetId)?.mime) === "video/mp4"}/>}
     {result?.summary && <>
@@ -133,7 +138,7 @@ export function JobCard({ job, refresh, assets, onSelect }: {
       {status === "sent" && kind === "post" && <button className="secondary" disabled={action.pending}
         onClick={() => action.run(async () => { await api(base + "/metrics", "POST"); }, "Metrics updated on the dashboard.")}>Sync Instagram metrics</button>}
       {status === "failed" && <button className="secondary" disabled={action.pending} onClick={() => update("retry")}>Retry</button>}
-      {[...editable, "queued", "running"].includes(status) && <button className="secondary danger" disabled={action.pending}
+      {((status==="ready"&&kind==="post")||[...editable, "queued", "running"].includes(status)) && <button className="secondary danger" disabled={action.pending}
         onClick={() => { if (window.confirm("Cancel this " + kind + "?")) update("cancel"); }}>Cancel {kind}</button>}
     </div>
     {exported?.media && <a href={exported.media} target="_blank" rel="noreferrer">Open approved media</a>}
@@ -147,7 +152,7 @@ export function DraftList({ replies = false }: { replies?: boolean }) {
   return <div className="stack">
     <label>Filter by status<select value={status} onChange={event => setStatus(event.target.value)}>
       <option value="">All statuses</option>
-      {["review","approved","blocked","escalated","queued","running","sent","failed","uncertain","rejected","cancelled","quarantined"].map(value =>
+      {["ready","review","approved","blocked","escalated","queued","running","sent","failed","uncertain","rejected","cancelled","quarantined"].map(value =>
         <option key={value}>{value}</option>)}
     </select></label>
     <Feedback {...assets}/>

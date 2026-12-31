@@ -21,7 +21,8 @@ async def save_brand(body: Brand, db: BusinessStore):
     """Replace the brand and product facts. A change invalidates pending approvals."""
     db.owner()
     if body.logo_id:
-        await db.one("marketing_assets", body.logo_id, select="id")
+        asset = await db.one("marketing_assets", body.logo_id, select="mime")
+        require(asset["mime"].startswith("image/"), "Choose a logo image.", 422)
     return await db.insert("brand_profiles", {
         "data": body.model_dump(mode="json"), "revision": str(uuid4()), "updated_at": now().isoformat(),
     }, upsert=True)

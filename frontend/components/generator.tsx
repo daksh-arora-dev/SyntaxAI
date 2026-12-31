@@ -43,6 +43,7 @@ export function Generator({ kind, onSelect }: {
           kind, brief: data.get("brief"), asset_id: data.get("asset_id") || null,
           style: data.get("style") || "", count, image_mode: mode,
           narration: data.get("narration") || "",
+          auto_generate: !!data.get("auto_generate"), lead_hours: Number(data.get("lead_hours") || 24),
           slots: data.getAll("slot").map(value => ({at: new Date(String(value)).toISOString()})),
         };
         const payload = JSON.stringify(body);
@@ -58,6 +59,8 @@ export function Generator({ kind, onSelect }: {
         <label>Number of posts<input type="number" min={1} max={14} required value={count || ""} onChange={e => setCount(Number(e.target.value))}/></label>
         <label className="check"><input type="checkbox" checked={slots} onChange={e => setSlots(e.target.checked)}/> Include publishing times</label>
         {slots && <>
+          <label className="check"><input type="checkbox" name="auto_generate"/> Automatically generate artwork and calendar drafts for review</label>
+          <label>Hours before each post<input type="number" name="lead_hours" defaultValue={24} min={1} max={720}/></label>
           <small>Choose future times on distinct days. You confirm delivery during review.</small>
           {Array.from({ length: Math.min(14, count) }, (_, i) => <label key={i}>Time {i + 1}<input type="datetime-local" name="slot" required/></label>)}
         </>}

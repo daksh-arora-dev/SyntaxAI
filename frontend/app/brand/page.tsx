@@ -87,7 +87,8 @@ function BrandForm() {
         </form>}
         <Feedback {...assets}/>
         {assets.data?.map(asset => <div key={asset.id} className="subpanel stack">
-          <p>{asset.label}</p><AssetPreview id={asset.id} video={asset.mime === "video/mp4"}/>
+          <p>{asset.label}</p><AssetPreview id={asset.id} video={asset.mime === "video/mp4"}
+            documentFile={!/^(image|video)\//.test(asset.mime)}/>
         </div>)}
       </div>
       {owner && <>

@@ -80,6 +80,8 @@ class Task(Input):
     asset_id: UUID | None = None
     count: int = Field(default=3, ge=1, le=14)
     slots: list[Slot] = Field(default_factory=list, max_length=365)
+    auto_generate: bool = False
+    lead_hours: int = Field(default=24, ge=1, le=720)
     image_mode: Literal["fast", "quality", "local", "poster"] = "fast"
     narration: str = Field(default="", max_length=1000)
 

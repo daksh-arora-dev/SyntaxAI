@@ -22,11 +22,14 @@ async def submit_job(body: Task, db: BusinessStore, key: Key = None):
         require(body.asset_id, "A poster requires a background image.", 422)
     if body.asset_id:
         asset = await db.one("marketing_assets", body.asset_id, select="id,mime")
+        require(asset["mime"] in ("image/jpeg", "video/mp4"), "Choose a JPEG or MP4.", 422)
         if body.kind in ("brand", "video", "image"):
             require(asset["mime"] == "image/jpeg", "Choose a reference image.", 422)
     if body.slots:
         require(body.kind == "campaign" and len({s.at.date() for s in body.slots}) >= body.count
                 and all(s.at > now() for s in body.slots), "Supply enough future dates.", 422)
+    require(not body.auto_generate or (body.kind == "campaign" and body.slots),
+            "Choose campaign times for automatic generation.", 422)
     data = body.model_dump(mode="json", exclude={"kind"})
     return await db.enqueue(body.kind, data, f"owner:{key or uuid4()}")
 
@@ -40,12 +43,17 @@ async def draft_campaign_post(job_id: UUID, index: int, db: BusinessStore,
     require(campaign["kind"] == "campaign" and campaign["status"] == "ready", "Plan unavailable.")
     posts = campaign["result"]["posts"]
     require(0 <= index < len(posts), "Unknown plan entry.", 404)
+    key = f"campaign:{job_id}:{index}"
+    existing = await db.rows("marketing_jobs", request_key="eq." + key)
+    if existing:
+        return existing[0]
     if asset_id:
-        await db.one("marketing_assets", asset_id, select="id")
+        asset = await db.one("marketing_assets", asset_id, select="mime")
+        require(asset["mime"] in ("image/jpeg", "video/mp4"), "Choose a JPEG or MP4.", 422)
     data = {"brief": campaign["input"]["brief"], "planned_post": posts[index],
             "campaign_id": str(job_id), "style": campaign["input"].get("style"),
             "asset_id": str(asset_id) if asset_id else None}
-    return await db.enqueue("post", data, f"campaign:{job_id}:{index}")
+    return await db.enqueue("post", data, key)
 
 
 @router.get("/jobs")

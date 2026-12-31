@@ -13,7 +13,7 @@ import {
 export const sections = {
   dashboard: { title: "Dashboard", summary: "Review performance and customer trends.", icon: ChartNoAxesCombined },
   campaigns: { title: "Campaigns", summary: "Plan posts and manage drafts.", icon: Megaphone },
-  calendar: { title: "Calendar", summary: "See approved posts and publishing times in your local time zone.", icon: CalendarDays },
+  calendar: { title: "Calendar", summary: "Review scheduled drafts and see approved posts in your local time zone.", icon: CalendarDays },
   studio: { title: "Creative studio", summary: "Compose graphics and prepare reels.", icon: Palette },
   inbox: { title: "Inbox", summary: "Read customer conversations and draft replies.", icon: MessagesSquare },
   reviews: { title: "Reviews", summary: "Review outgoing content and sensitive cases.", icon: ClipboardCheck },

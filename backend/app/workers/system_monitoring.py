@@ -2,6 +2,7 @@ import asyncio
 import logging
 
 from ..database.supabase_client import rpc
+from .failure_recovery import failure
 
 log = logging.getLogger("marketing")
 

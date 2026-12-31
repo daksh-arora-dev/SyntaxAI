@@ -43,12 +43,7 @@ export function Workspace({ children }: { children: ReactNode }) {
   }, []);
 
   if (!session && pathname === "/studio") {
-    return <>
-      <header className="workspace-nav"><div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-5">
-        <Link href="/"><Brand /></Link><Link className="pill light" href="/">Home</Link>
-      </div></header>
-      <main className="workspace mx-auto max-w-5xl px-6 py-12">{children}<Credit /></main>
-    </>;
+    return session === undefined && !unavailable ? <Loading /> : children;
   }
 
   if (!session) {
@@ -70,6 +65,7 @@ function BusinessWorkspace({ session, onExpired, children }: {
   onExpired: () => void;
   children: ReactNode;
 }) {
+  const pathname = usePathname();
   const [businesses, setBusinesses] = useState<Business[]>();
   const [selected, setSelected] = useState("");
   const [adding, setAdding] = useState(false);
@@ -196,6 +192,9 @@ function BusinessWorkspace({ session, onExpired, children }: {
       </AccessPanel>
     );
   }
+
+  if (pathname === "/studio") return <BusinessContext.Provider key={active.id}
+    value={{ business: active, token: session.access_token }}>{children}</BusinessContext.Provider>;
 
   return (
     <>

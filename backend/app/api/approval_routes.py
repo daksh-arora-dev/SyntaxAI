@@ -21,7 +21,8 @@ async def revise(job_id: UUID, body: Revision, db: BusinessStore):
     data.setdefault("root", str(job_id))
     if body.asset_id:
         require(job["kind"] == "post", "Reply attachments are unsupported.", 422)
-        await db.one("marketing_assets", body.asset_id, select="id")
+        asset = await db.one("marketing_assets", body.asset_id, select="mime")
+        require(asset["mime"] in ("image/jpeg", "video/mp4"), "Choose a JPEG or MP4.", 422)
         data["asset_id"] = str(body.asset_id)
     return await db.enqueue(job["kind"], data, previous=str(job_id))
 
@@ -69,7 +70,8 @@ async def export_draft(job_id: UUID, db: BusinessStore):
 @router.post("/jobs/{job_id}/cancel")
 async def cancel(job_id: UUID, db: BusinessStore):
     job = await get_job(job_id, db)
-    require(job["status"] in ("queued", "running", "approved", "review", "blocked", "escalated"),
+    require(job["status"] in ("queued", "running", "approved", "review", "blocked", "escalated")
+            or (job["status"] == "ready" and job["kind"] == "post"),
             "This job can no longer be cancelled.")
     return await db.transition(job, "cancelled")
 

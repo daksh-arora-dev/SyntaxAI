@@ -47,5 +47,5 @@ async def calendar(db: BusinessStore, start: AwareDatetime, end: AwareDatetime):
     db.owner()
     require(start < end, "End must follow start.", 422)
     return await db.rows("marketing_jobs", kind="eq.post", order="scheduled_at",
-                         status="in.(approved,sending,sent,uncertain,failed)",
+                         status="in.(ready,review,blocked,escalated,approved,sending,sent,uncertain,failed)",
                          **{"and": f"(scheduled_at.gte.{start.isoformat()},scheduled_at.lt.{end.isoformat()})"})

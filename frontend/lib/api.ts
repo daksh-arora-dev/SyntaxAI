@@ -19,7 +19,7 @@ export class BusinessError extends Error {
   }
 }
 
-export async function request(token: string, options: RequestInit, path = "") {
+export async function requestResponse(token: string, options: RequestInit, path = "") {
   const response = await fetch(`${apiUrl}/businesses${path}`, {
     ...options,
     cache: "no-store",
@@ -36,7 +36,11 @@ export async function request(token: string, options: RequestInit, path = "") {
       : typeof detail === "string" ? detail : undefined;
     throw new BusinessError(response.status, message);
   }
-  return response.json();
+  return response;
+}
+
+export async function request(token: string, options: RequestInit, path = "") {
+  return (await requestResponse(token, options, path)).json();
 }
 
 export function getBusinesses(token: string, signal: AbortSignal): Promise<Business[]> {

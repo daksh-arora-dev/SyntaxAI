@@ -8,8 +8,9 @@ from .prompt_templates import system_prompt
 
 
 class Writer:
-    def __init__(self):
+    def __init__(self, records=None):
         self.calls = []
+        self.records = records
 
     async def ask(self, task, data, schema, model=None, image_url=None):
         key = settings.groq_api_key.get_secret_value()
@@ -20,15 +21,21 @@ class Writer:
         if image_url:
             content = [{"type": "text", "text": content},
                        {"type": "image_url", "image_url": {"url": image_url}}]
+        payload = {"model": model, "response_format": {"type": "json_object"},
+                   "messages": [{"role": "system", "content": instruction},
+                                {"role": "user", "content": content}]}
         async with httpx.AsyncClient(timeout=90) as client:
             response = await client.post(
                 settings.groq_base_url.rstrip("/") + "/chat/completions",
                 headers={"Authorization": "Bearer " + key},
-                json={"model": model, "response_format": {"type": "json_object"},
-                      "messages": [{"role": "system", "content": instruction},
-                                   {"role": "user", "content": content}]},
+                json=payload,
             )
             response.raise_for_status()
             result = response.json()
         self.calls.append({"model": model, "tokens": result.get("usage", {}).get("total_tokens", 0)})
+        # Signed media links have temporary credentials. Only record text-only requests.
+        if self.records is not None and not image_url:
+            self.records.append({"type": "chat", "request": payload,
+                                 "response": result["choices"][0]["message"]["content"],
+                                 "usage": result.get("usage")})
         return schema.model_validate_json(result["choices"][0]["message"]["content"])

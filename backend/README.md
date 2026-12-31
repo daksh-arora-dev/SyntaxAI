@@ -10,6 +10,18 @@ Keep `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `FRONTEND_ORIGINS` on Render
 
 `GET /businesses` lists the current user's memberships. `POST /businesses` takes `{"name":"Coffee House"}` and creates the owner membership in the same transaction. The API verifies the user's access token and checks membership through row-level security before accessing business data. Members can read the brand and assets. Owners control jobs, memory, outcomes and delivery.
 
+## Creative Studio
+
+Open **Creative studio** for a new post, or choose **Review** on a post in Calendar, Reviews or Campaigns. Both paths use the same editor. Owners can save drafts before adding a brand profile. Generation and approval use the current profile.
+
+- Set `GROQ_API_KEY` on **both** the API and worker. Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` on both for artwork. Never put these secrets in the Next.js environment.
+- The API streams Studio edits directly. For scheduled drafts, enable publishing times and automatic generation in the campaign form. The running worker checks every minute and queues one draft per planned post when its lead time starts. Approval is separate. Studio Instagram scheduling requires `ENABLE_DELIVERY=true` and Meta credentials on both services.
+- Studio uses the existing marketing tables and private media bucket. Each post stores its version tree, references, and recorded model requests in `marketing_jobs.result`. Saved prompts can include business details and reference text. Treat Context copies and project ZIPs as private. Earlier jobs without request records cannot show historical prompts.
+- Reference images guide Cloudflare. Chat receives media metadata plus up to 8,000 characters from each UTF-8 text file or the first ten pages of a text PDF. MP4 sources are used as backgrounds. The editor encodes silent motion compositions with browser H.264 support. The separate narrated reel tool still uses the worker.
+- In the editor, drag dividers to resize, double-click to reset, or use the arrow keys with a divider focused. The top bar toggles panels. Save a revision before switching branches. PSD downloads contain separate raster layers. The ZIP includes both layouts, assets, caption and project data.
+
+Studio routes live in `app/api/studio_routes.py`, model calls in `app/workflows/design_generation.py`, and automatic drafting in `app/workers/generation_scheduler.py`. Run `uv run pytest tests/test_studio.py` to exercise the workflow without live services.
+
 ## Start the worker
 
 Use [the environment template](.env.example) for `backend/.env`. For writing and planning, set `SUPABASE_URL`, `SUPABASE_SECRET_KEY` and `GROQ_API_KEY`. The model IDs are configurable. From `backend/` run:
@@ -25,7 +37,7 @@ For a local API, set the publishable key too. Run `pnpm dev:api` at the reposito
 | Customer classification | Start Ollama and pull `qwen3.5:2b`. Unavailable classification sends replies to owner review. |
 | Vector retrieval | Set `ENABLE_RETRIEVAL=true` on API and worker. Pull `embeddinggemma:300m` in Ollama. Include `--extra local` in the worker command for SigLIP. New memories and images get indexing jobs. Both vector spaces use 768 dimensions. |
 | Remote Ollama | Set `OLLAMA_URL` to the protected Cloudflare Tunnel and supply both Access credentials. Local workers default to loopback. |
-| Cloud images | Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` on the worker. Fast uses FLUX.1 Schnell and quality uses FLUX.2 Klein. |
+| Cloud images | Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` on the API and worker. Fast uses FLUX.1 Schnell and quality uses FLUX.2 Klein. |
 | Local fallback | Set `SD_CPP_BINARY` to the stable-diffusion.cpp CLI and `SD_MODEL_PATH` to SD 1.5 weights. |
 | Posters | Run `uv run --extra media playwright install chromium` once. Include `--extra media` in the worker command. |
 | Reels | Run `pnpm install` in the repository root. Install the Remotion browser on the worker. For narration set Piper binary and voice paths and supply FFmpeg. |

@@ -20,7 +20,8 @@ export function Refresh({ reload }: { reload: () => void }) {
 export function AssetPicker({ assets, imagesOnly, label = "Attach media", initial, name = "asset_id" }: {
   assets?: Asset[]; imagesOnly?: boolean; label?: string; initial?: string | null; name?: string;
 }) {
-  const choices = assets?.filter(a => !imagesOnly || a.mime === "image/jpeg") ?? [];
+  const choices = assets?.filter(a => a.mime === "image/jpeg" ||
+    (name === "logo_id" && a.mime === "image/png") || (!imagesOnly && a.mime === "video/mp4")) ?? [];
   return <label>{label}
     <select name={name} defaultValue={initial ?? ""} key={String(!!assets)}>
       <option value="">None</option>
@@ -30,7 +31,7 @@ export function AssetPicker({ assets, imagesOnly, label = "Attach media", initia
   </label>;
 }
 
-export function AssetPreview({ id, video = false }: { id: string; video?: boolean }) {
+export function AssetPreview({ id, video = false, documentFile = false }: { id: string; video?: boolean; documentFile?: boolean }) {
   const { api } = useBusiness();
   const [url, setUrl] = useState("");
   const action = useAction();
@@ -38,10 +39,10 @@ export function AssetPreview({ id, video = false }: { id: string; video?: boolea
     <button type="button" className="secondary" disabled={action.pending} onClick={() => {
       if (url) return setUrl("");
       void action.run(async () => setUrl((await api<{url: string}>("/assets/" + id)).url));
-    }}>{url ? "Hide preview" : "Preview media"}</button>
+    }}>{url ? "Hide preview" : documentFile ? "Get document link" : "Preview media"}</button>
     <Feedback {...action} />
     {url && <>
-      {video ? <video controls src={url} className="preview"/> : <img src={url} alt="Attachment" className="preview"/>}
+      {!documentFile && (video ? <video controls src={url} className="preview"/> : <img src={url} alt="Attachment" className="preview"/>)}
       <a className="text-link" href={url} target="_blank" rel="noreferrer">Open original</a>
     </>}
   </div>;

@@ -17,8 +17,15 @@ async def run_job(db, job):
     if kind in ("image", "video", "index"):
         return {"status": "ready", "result": await process_media(db, kind, data)}
 
-    writer = Writer()
+    if kind == "post" and data.get("studio_schedule"):
+        from .design_generation import scheduled_design
+        return await scheduled_design(db, job)
+
+    records = [] if kind in ("campaign", "post") else None
+    writer = Writer(records)
     result = {"calls": writer.calls, "workflow_version": 1}
+    if records is not None:
+        result["records"] = records
     if kind == "brand":
         return await suggest_brand(db, writer, data, result)
 
