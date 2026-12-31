@@ -6,6 +6,10 @@ export default function Home() {
   return (
     <>
       <h1 className="workspace-title text-4xl font-semibold tracking-tight">Workspace</h1>
+      <div className="quick-actions">
+        <Link href="/brand">Set up brand</Link><Link href="/campaigns">Create a campaign</Link>
+        <Link href="/studio">Design a post</Link><Link href="/reviews">Review drafts</Link>
+      </div>
       <nav className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {Object.entries(sections).map(([slug, section]) => (
           <Link key={slug} href={`/${slug}`} className="workspace-card">

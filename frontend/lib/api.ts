@@ -14,21 +14,28 @@ export async function getHealth() {
 }
 
 export class BusinessError extends Error {
-  constructor(public status: number) {
-    super(status === 401 ? "Your session expired. Sign in again." : "Business request failed.");
+  constructor(public status: number, detail?: string) {
+    super(status === 401 ? "Your session expired. Sign in again." : detail || "Business request failed.");
   }
 }
 
-async function request(token: string, options: RequestInit) {
-  const response = await fetch(`${apiUrl}/businesses`, {
+export async function request(token: string, options: RequestInit, path = "") {
+  const response = await fetch(`${apiUrl}/businesses${path}`, {
     ...options,
     cache: "no-store",
     headers: {
       Authorization: `Bearer ${token}`,
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...options.headers,
+      ...(options.body instanceof Blob ? { "Content-Type": options.body.type } : options.body ? { "Content-Type": "application/json" } : {}),
     },
   });
-  if (!response.ok) throw new BusinessError(response.status);
+  if (!response.ok) {
+    const { detail } = await response.json().catch(() => ({}));
+    const message = Array.isArray(detail)
+      ? detail.map(item => item.loc?.slice(1).join(" ") + " — " + item.msg).join(". ")
+      : typeof detail === "string" ? detail : undefined;
+    throw new BusinessError(response.status, message);
+  }
   return response.json();
 }
 

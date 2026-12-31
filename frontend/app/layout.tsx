@@ -1,6 +1,7 @@
 import { Workspace } from "@/components/workspace";
 import "./globals.css";
 import "./workspace.css";
+import "./tools.css";
 
 export const metadata = {
   title: "SyntaxAI",

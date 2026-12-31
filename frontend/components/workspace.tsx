@@ -1,5 +1,7 @@
 "use client";
 
+import { usePathname } from "next/navigation";
+import { BusinessContext } from "@/lib/marketing";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { Session } from "@supabase/supabase-js";
@@ -15,6 +17,7 @@ function Loading() {
 }
 
 export function Workspace({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
   const [session, setSession] = useState<Session | null>();
   const [unavailable, setUnavailable] = useState(false);
   const [notice, setNotice] = useState("");
@@ -38,6 +41,15 @@ export function Workspace({ children }: { children: ReactNode }) {
       setUnavailable(true);
     }
   }, []);
+
+  if (!session && pathname === "/studio") {
+    return <>
+      <header className="workspace-nav"><div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-5">
+        <Link href="/"><Brand /></Link><Link className="pill light" href="/">Home</Link>
+      </div></header>
+      <main className="workspace mx-auto max-w-5xl px-6 py-12">{children}<Credit /></main>
+    </>;
+  }
 
   if (!session) {
     return <Landing notice={notice} available={!unavailable} loading={!unavailable && session === undefined} />;
@@ -91,6 +103,7 @@ function BusinessWorkspace({ session, onExpired, children }: {
       if (reason instanceof BusinessError && reason.status === 401) {
         void signOut(true);
       } else {
+        setError(reason instanceof BusinessError ? reason.message : "Couldn’t reach the business API. Check that the server is running and allows this site.");
         setLoadError(true);
       }
     });
@@ -208,7 +221,9 @@ function BusinessWorkspace({ session, onExpired, children }: {
       </header>
       <main key={active.id} className="workspace mx-auto max-w-5xl px-6 py-12">
         {error && <p role="alert" className="mb-4 text-rose-300">{error}</p>}
-        {children}
+        <BusinessContext.Provider value={{ business: active, token: session.access_token }}>
+          {children}
+        </BusinessContext.Provider>
         <Credit />
       </main>
     </>

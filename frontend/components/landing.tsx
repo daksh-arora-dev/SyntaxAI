@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Menu, Pause, Play, X } from "lucide-react";
 import { Agents } from "./agents";
@@ -136,6 +137,7 @@ export function Landing({ notice, available, loading }: {
 
       <footer className="site-footer">
         <Credit />
+        <Link href="/studio" className="studio-link">Open creative studio <ArrowUpRight size={16}/></Link>
         <button className="round motion" aria-label={paused ? "Play animation" : "Pause animation"}
           onClick={() => setPaused(!paused)}>
           {paused ? <Play size={14} fill="currentColor" /> : <Pause size={14} fill="currentColor" />}
@@ -164,7 +166,9 @@ export function Landing({ notice, available, loading }: {
               <div className="flex gap-3 items-center">
                 <button className="round" aria-label="Previous agent" onClick={() => open((panel + 3) % 4)}><ArrowLeft size={18} /></button>
                 <button className="round" aria-label="Next agent" onClick={() => open((panel + 1) % 4)}><ArrowRight size={18} /></button>
-                <button className="pill light ml-auto" onClick={() => open("signup")}>Sign up</button>
+                {panel === 1 ?
+                  <Link href="/studio" className="pill light ml-auto">Open studio</Link> :
+                  <button className="pill light ml-auto" onClick={() => open("signup")}>Sign up</button>}
               </div>
             </div>
           )}
