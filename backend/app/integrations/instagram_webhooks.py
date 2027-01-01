@@ -5,7 +5,8 @@ from uuid import UUID, uuid5
 from fastapi import Request
 
 from ..database.database_operations import Store
-from ..database.supabase_client import now, rpc
+from ..database.supabase_client import now, rpc, service_request
+from ..config import settings
 from ..security.input_sanitization import redact, suspicious
 from ..security.webhook_verification import verify_payload
 from .instagram_publishing import accounts
@@ -27,7 +28,9 @@ def messages(entry):
         message = event.get("message")
         if isinstance(message, dict) and not message.get("is_echo") and not message.get("is_deleted"):
             sender = event["sender"].get("id")
-            yield ("dm", message.get("mid"), sender, message.get("text"), event.get("timestamp"), sender, None)
+            attachment = bool(message.get("attachments") or message.get("is_unsupported"))
+            text = message.get("text") or ("Attachment requires review" if attachment else None)
+            yield ("dm", message.get("mid"), sender, text, event.get("timestamp"), sender, attachment)
 
 
 async def receive(request: Request):
@@ -38,6 +41,11 @@ async def receive(request: Request):
         if not isinstance(entry, dict) or not entry.get("id"):
             continue
         identifier = str(entry["id"])
+        if settings.managed_instagram and identifier.isdecimal():
+            links = (await service_request("GET", "/rest/v1/instagram_connections", params={
+                "account_id": "eq." + identifier, "select": "business_id"})).json()
+            if links:
+                mapping[identifier] = (links[0]["business_id"], None)
         if identifier not in mapping:
             continue
         db = Store(mapping[identifier][0])
@@ -57,6 +65,8 @@ async def receive(request: Request):
             if media and str(media).isdecimal():
                 data["media_id"] = str(media)
             if channel == "dm":
+                if media:
+                    data["attachment"] = True
                 if not isinstance(timestamp, int) or not 0 < timestamp <= (now().timestamp() + 30) * 1000:
                     continue
                 data["received_at"] = datetime.fromtimestamp(timestamp / 1000, timezone.utc).isoformat()

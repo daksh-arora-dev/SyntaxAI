@@ -25,10 +25,14 @@ class Settings(BaseSettings):
     groq_api_key: SecretStr = SecretStr("")
     groq_reasoning_model: str = "openai/gpt-oss-120b"
     groq_writing_model: str = "qwen/qwen3.8-27b"
+    groq_vision_model: str = ""
     groq_rejection_model: str = "openai/gpt-oss-20b"
 
     # Local inference and retrieval
     enable_retrieval: bool = False
+    groq_transcription_model: str = ""
+    workflow_alert_url: SecretStr = SecretStr("")
+    workflow_alert_token: SecretStr = SecretStr("")
     ollama_url: str = "http://127.0.0.1:11434"
     ollama_classifier_model: str = "qwen3.5:2b"
     text_embedding_model: str = "embeddinggemma:300m"
@@ -56,6 +60,8 @@ class Settings(BaseSettings):
     # Instagram
     meta_graph_base_url: str = "https://graph.instagram.com"
     meta_graph_version: str = "v26.0"
+    managed_instagram: bool = False
+    sync_instagram_metrics: bool = False
     meta_accounts: SecretStr = SecretStr("{}")
     meta_app_secret: SecretStr = SecretStr("")
     meta_verify_token: SecretStr = SecretStr("")

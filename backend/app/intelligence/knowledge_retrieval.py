@@ -55,6 +55,13 @@ def rank_memory(rows, prompt, profile, task, campaign_id, limit):
     return ranked[:limit]
 
 
+async def matching_media(db, prompt, reference, selected=True, vector=None):
+    if not selected and settings.enable_retrieval and settings.groq_transcription_model:
+        vector = await embed(prompt)
+    return await rpc("search_media", tenant=db.id, reference_id=str(reference) if reference else None,
+                     query_vector=vector, phrase=prompt[:4000], selected_only=selected)
+
+
 async def search(db, prompt, task, campaign_id=None, reference=None, limit=10, profile=None):
     """Use the text fallback when Ollama is offline. SQL enforces scope in both modes."""
     profile = profile or await db.profile()
@@ -79,6 +86,16 @@ async def search(db, prompt, task, campaign_id=None, reference=None, limit=10, p
         if item["asset_id"] and item["asset_id"] != str(reference):
             examples.append({"id": item["asset_id"], "label": item["label"],
                              "counterexample": item["counterexample"], "memory_id": item["id"]})
+    if settings.enable_retrieval and task == "design" and await db.rows(
+            "brand_examples", selected="eq.true", select="id", limit=1):
+        seen = {row["id"] for row in examples}
+        for media in await matching_media(db, prompt, reference, vector=vector):
+            if media["id"] in seen or media.get("mime") not in ("image/jpeg", "image/png"):
+                continue
+            from ..security.input_sanitization import redact
+            label = redact(media["label"] + " " + (media.get("caption") or ""))
+            if not suspicious(label):
+                examples.append(dict(id=media["id"], label=label[:500], example_id=media["example_id"]))
     return {"memory": memory, "visual_references": examples, "text_embedding_used": vector is not None}
 
 

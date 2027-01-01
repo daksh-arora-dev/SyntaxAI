@@ -78,8 +78,17 @@ def test_approval_checks_overlay_and_is_manual_by_default():
         asyncio.run(submit(db, action="approve", design=design, render=media))
     db.insert.assert_not_called()
     design.headline = "Verified"
-    with patch("app.api.studio_routes.validate", AsyncMock(return_value=None)):
-        saved = asyncio.run(submit(db, action="approve", design=design, render=media))
+    with pytest.raises(HTTPException, match="Save the current design"):
+        asyncio.run(submit(db, action="approve", design=design, render=media))
+    post = asyncio.run(submit(db, action="save", design=design))
+    post.update(version=1, attempts=0)
+    asset = db.one.return_value
+    db.one.side_effect = lambda table, *args, **kwargs: post if table == "marketing_jobs" else asset
+    with patch("app.api.studio_routes.validate", AsyncMock(return_value=None)), patch(
+        "app.api.studio_routes.confirm_media", AsyncMock(return_value={"id": uid()})
+    ):
+        saved = asyncio.run(submit(db, action="approve", design=design, render=media, post_id=post["id"],
+                                   updated_at=post["updated_at"], parent=0, review_id=uid(), confirmed_media=True))
     assert saved["status"] == "approved"
     assert saved["input"]["asset_id"] == media
     assert saved["account_id"] is None

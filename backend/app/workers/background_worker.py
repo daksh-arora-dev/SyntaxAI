@@ -50,7 +50,8 @@ async def process(message):
             raise
         result = {"status": "failed", "reason": failure(exc)}
         await db.transition(job, **result)
-    await rpc("ack_marketing", message_id=message["message_id"])
+    if message.get("message_id") is not None:
+        await rpc("ack_marketing", message_id=message["message_id"])
     log.info("finish job=%s status=%s", job["id"], result["status"])
 
 
@@ -69,9 +70,13 @@ async def poll(function, handler):
 async def main():
     if not settings.supabase_url or not settings.supabase_secret_key.get_secret_value():
         raise SystemExit("Set SUPABASE_URL and SUPABASE_SECRET_KEY in backend/.env")
-    loops = [poll("claim_marketing", process), schedule_drafts(), expire_data(), learn()]
+    from .instagram_sync import sync_instagram
+    loops = [poll("claim_marketing", process), poll("claim_priority_reply", process), sync_instagram(), schedule_drafts(), expire_data(), learn()]
     if settings.enable_delivery:
         loops.extend([poll("claim_delivery", deliver), recover_deliveries()])
+    if settings.workflow_alert_url.get_secret_value():
+        from .system_monitoring import send_alerts
+        loops.append(send_alerts())
     await asyncio.gather(*loops)
 
 

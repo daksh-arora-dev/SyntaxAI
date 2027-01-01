@@ -29,7 +29,7 @@ class FileStorage:
         await service_request("POST", "/storage/v1/object/marketing-assets/" + path,
                               headers={"Content-Type": mime}, content=content)
         try:
-            return await self.insert("marketing_assets", dict(
+            saved = await self.insert("marketing_assets", dict(
                 id=item_id, path=path, mime=mime, label=label, visual=visual, size_bytes=len(content),
             ))
         except HTTPException:
@@ -40,6 +40,14 @@ class FileStorage:
             await service_request("DELETE", "/storage/v1/object/marketing-assets",
                                   json={"prefixes": [path]})
             raise
+
+        if settings.enable_retrieval and mime in ("image/jpeg", "image/png", "video/mp4"):
+            try:
+                await self.enqueue("index", {"asset_id": item_id}, "visual:" + item_id)
+            except HTTPException:
+                import logging
+                logging.warning("Asset %s saved. Reindex required.", item_id)
+        return saved
 
     async def asset_url(self, item_id):
         asset = await self.one("marketing_assets", item_id, select="path,mime")

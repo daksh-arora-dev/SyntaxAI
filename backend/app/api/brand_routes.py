@@ -2,7 +2,6 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Request
 
-from ..config import settings
 from ..database.supabase_client import now, require
 from ..schemas import Brand, Text
 from ..security.access_control import BusinessStore
@@ -41,8 +40,6 @@ async def upload_asset(request: Request, label: Text, db: BusinessStore):
         require(len(content) + len(chunk) <= 10_000_000, "Image exceeds 10 MB.", 413)
         content.extend(chunk)
     asset = await db.save_asset(clean_image(content), "image/jpeg", label)
-    if settings.enable_retrieval:
-        await db.enqueue("index", {"asset_id": asset["id"]})
     return asset
 
 

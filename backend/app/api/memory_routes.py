@@ -62,6 +62,23 @@ async def index(db, item):
     return {k: v for k, v in item.items() if k != "embedding"}
 
 
+@router.post("/memory/reindex", status_code=202)
+async def reindex(db: BusinessStore, offset: int = Query(0, ge=0)):
+    from ..database.supabase_client import rpc
+    db.owner()
+    require(settings.enable_retrieval, "Enable retrieval on both API and worker.", 422)
+    return await rpc("reindex_library", tenant=db.id, actor=db.user_id, page_start=offset)
+
+
+@router.post("/memory/assets")
+async def media_search(body: Search, db: BusinessStore):
+    from ..intelligence.knowledge_retrieval import matching_media
+    db.owner()
+    if body.asset_id:
+        await db.one("marketing_assets", body.asset_id, select="id")
+    return (await matching_media(db, body.prompt, body.asset_id, False))[:body.limit]
+
+
 @router.get("/memory")
 async def memories(db: BusinessStore, include_retired: bool = False, offset: int = Query(0, ge=0)):
     db.owner()

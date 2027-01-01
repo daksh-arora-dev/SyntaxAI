@@ -94,6 +94,8 @@ class Task(Input):
     recurrence: Recurrence | None = None
     min_gap_hours: int = Field(default=0, ge=0, le=720)
     auto_generate: bool = False
+    replenish: bool = False
+    orientation: Literal["portrait", "landscape", "square"] | None = None
     lead_hours: int = Field(default=24, ge=1, le=720)
     image_mode: Literal["fast", "quality", "local", "poster"] = "fast"
     narration: str = Field(default="", max_length=1000)
@@ -105,7 +107,19 @@ class Rejection(Input):
     preserve: str = Field(default="", max_length=1200)
 
 
+class ProductCorrection(Input):
+    product_id: UUID
+    updated_at: AwareDatetime
+    price: float | None = Field(default=None, ge=0, lt=1e12, allow_inf_nan=False, multiple_of=0.01)
+    currency: str | None = Field(default=None, pattern="^[A-Z]{3}$")
+    stock: int | None = Field(default=None, ge=0, le=2147483647)
+    valid_until: AwareDatetime | None = None
+
+
 class Revision(Rejection):
+    product_correction: ProductCorrection | None = None
+    slide_index: int | None = Field(default=None, ge=0, lt=10)
+    scene_index: int | None = Field(default=None, ge=0, lt=8)
     fact_name: str | None = Field(default=None, min_length=1, max_length=100)
     fact_value: Text | None = None
     profile_revision: UUID | None = None
@@ -114,6 +128,8 @@ class Revision(Rejection):
 
 
 class Approval(Input):
+    review_id: UUID | None = None
+    confirmed_media: bool = False
     updated_at: str | None = None
     scheduled_at: AwareDatetime | None = None
     delivery: Literal["manual", "instagram"] = "manual"
@@ -182,8 +198,13 @@ class Check(BaseModel):
     reason: str
 
 
+class Finding(BaseModel):
+    text: Text
+    sources: list[str] = Field(min_length=1, max_length=10)
+
+
 class Analysis(BaseModel):
-    summary: str
+    findings: list[Finding] = Field(min_length=1, max_length=12)
     actions: list[str]
 
 

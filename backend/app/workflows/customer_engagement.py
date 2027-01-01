@@ -27,15 +27,19 @@ async def original_post(db, data):
                           select="result->>text", limit=1)
     if posts:
         return posts[0]["text"]
-    from ..integrations.instagram_publishing import accounts
-    config = accounts().get(data["account_id"])
-    if not config or config[0] != db.id or not media.isdecimal():
+    from fastapi import HTTPException
+    from ..integrations.instagram_connections import connected
+    try:
+        identifier, token = await connected(db.id)
+    except HTTPException:
+        return None
+    if identifier != data["account_id"] or not media.isdecimal():
         return None
     try:
         async with httpx.AsyncClient(timeout=8) as client:
             response = await client.get(f"{settings.instagram_api_url}/{media}",
                                         params={"fields": "caption"},
-                                        headers={"Authorization": "Bearer " + config[1]})
+                                        headers={"Authorization": "Bearer " + token})
             response.raise_for_status()
             return redact(response.json().get("caption", "")[:2200])
     except (httpx.HTTPError, ValueError):
@@ -61,8 +65,18 @@ def data_root(job):
     return job["input"].get("root") or job["id"]
 
 
+def requires_human(label):
+    return bool(not label or label.urgent or label.human_requested or label.intent in ("complaint", "sensitive")
+                or (label.sarcasm and label.sentiment == "negative"))
+
+
 async def screen_message(db, job, result, finish):
     thread = await db.one("customer_threads", job["thread_id"])
+    if job["input"].get("attachment"):
+        await db.change("customer_threads", thread["id"], {"state": "human", "updated_at": now().isoformat()},
+                        updated_at="eq." + thread["updated_at"])
+        result["human_required"] = True
+        return finish("escalated", "Inspect the attachment in Instagram."), None
     history = await thread_history(db, job)
     changes = {}
     try:
@@ -74,10 +88,9 @@ async def screen_message(db, job, result, finish):
         result["classification"] = label.model_dump()
         if label.intent == "spam" and not label.urgent and not label.human_requested:
             return finish("quarantined", "Potential spam."), None
-        if label.intent == "lead" and thread["lead"] == "none":
-            changes["lead"] = "new"
-    risky = (not label or label.urgent or label.human_requested or label.intent in ("complaint", "sensitive")
-             or (label.sarcasm and label.sentiment == "negative"))
+        if label.intent == "lead" and thread["lead"] in ("none", "new"):
+            changes["lead"] = "qualified" if label.purchase_ready and not label.sarcasm else "new"
+    risky = requires_human(label)
     if risky:
         changes.update(state="human", urgent=bool(thread["urgent"] or (label and label.urgent)))
     if changes:

@@ -38,7 +38,7 @@ async def generate_image(db, data, directory):
     mode, prompt = data["image_mode"], data["brief"]
     if mode == "poster":
         require(data.get("asset_id"), "A poster requires a background image.")
-        return await poster(prompt, await image_bytes(db, data["asset_id"]))
+        return await poster(prompt, await image_bytes(db, data["asset_id"]), data.get("orientation"))
     if mode != "local":
         try:
             return await cloud_image(prompt, mode)

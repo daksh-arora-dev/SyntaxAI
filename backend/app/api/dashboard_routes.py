@@ -8,7 +8,7 @@ from pydantic import AwareDatetime, Field
 from ..database.supabase_client import now, require
 from ..intelligence.performance_analysis import report
 from ..schemas import Input, Outcome, Text
-from ..intelligence.owner_briefing import briefing, compare_outcomes, sources, window
+from ..intelligence.owner_briefing import PENDING, briefing, compare_outcomes, sources, window
 from ..security.input_sanitization import redact
 from ..security.access_control import BusinessStore
 from .campaign_routes import Key, get_job
@@ -53,19 +53,12 @@ async def record_outcome(body: Outcome, db: BusinessStore):
 @router.post("/jobs/{job_id}/metrics")
 async def sync_metrics(job_id: UUID, db: BusinessStore):
     """Refresh cumulative Instagram counts without adding the same likes twice."""
-    from ..integrations.instagram_analytics import media_counts
+    from ..integrations.instagram_analytics import synchronize
 
     job = await get_job(job_id, db)
     require(job["kind"] == "post" and job["status"] == "sent", "Select a published post.")
     require(job.get("delivery_id"), "Confirm the external media ID first.")
-    counts = await media_counts(db.id, job)
-    for metric, value in counts.items():
-        await db.insert("marketing_outcomes", {
-            "source_id": f"instagram:{job_id}:{metric}", "metric": metric, "value": value,
-            "observed_at": now().isoformat(), "job_id": str(job_id), "source": "instagram",
-            "window_start": job["sent_at"],
-        }, upsert=True)
-    return counts
+    return await synchronize(db, job)
 
 
 @router.get("/dashboard")
@@ -117,10 +110,46 @@ async def drill_down(pattern_key: UUID, db: BusinessStore, offset: int = Query(0
 @router.get("/dashboard/review")
 async def review(db: BusinessStore, offset: int = Query(0, ge=0)):
     db.owner()
-    return await db.rows("marketing_jobs", kind="in.(post,reply)", order="updated_at.desc,id",
-                         status="in.(review,ready,blocked,escalated,failed,uncertain)", offset=offset, limit=50,
+    return await db.rows("marketing_jobs", **PENDING, order="updated_at.desc,id", offset=offset, limit=50,
                          select="id,kind,status,thread_id,version,risk,reason,updated_at,scheduled_at,approval_id,"
-                                "correction,result->>text,input->>asset_id")
+                                "correction,result->>text,input->>asset_id,input->>brief,input->>channel,"
+                                "result->classification,case_assignee,failed_revisions")
+
+
+class CaseUpdate(Input):
+    updated_at: AwareDatetime
+    assignee: UUID | None = None
+    resolution: Text | None = None
+
+
+@router.get("/dashboard/feedback")
+async def assigned_cases(db: BusinessStore, offset: int = Query(0, ge=0)):
+    scope = {} if db.role == "owner" else {"case_assignee": f"eq.{db.user_id}"}
+    return await db.rows("marketing_jobs", kind="eq.review_feedback", status="eq.escalated",
+                         retain_until="gt." + now().isoformat(), **scope, order="updated_at.desc,id",
+                         offset=offset, limit=50, select="id,case_assignee,updated_at,occurred_at,"
+                         "input->>channel,input->>brief,result->classification,reason")
+
+
+@router.put("/dashboard/feedback/{job_id}")
+async def update_case(job_id: UUID, body: CaseUpdate, db: BusinessStore):
+    stamp = now().isoformat()
+    filters = dict(kind="eq.review_feedback", status="eq.escalated", retain_until="gt." + stamp,
+                   updated_at="eq." + body.updated_at.isoformat())
+    changes = {"updated_at": stamp}
+    if "assignee" in body.model_fields_set:
+        db.owner()
+        await member(db, body.assignee)
+        changes["case_assignee"] = str(body.assignee) if body.assignee else None
+    if body.resolution:
+        if db.role != "owner":
+            filters["case_assignee"] = "eq." + db.user_id
+        changes.update(status="ready", case_resolution=redact(body.resolution),
+                       case_resolved_at=stamp, case_resolved_by=db.user_id)
+    require(len(changes) > 1, "Assign the case or record its resolution.", 422)
+    row = await db.change("marketing_jobs", job_id, changes, **filters)
+    return {k: row.get(k) for k in ("id", "status", "updated_at", "case_assignee", "case_resolution",
+                                     "case_resolved_at", "case_resolved_by")}
 
 
 @router.post("/dashboard/questions", status_code=202)
@@ -142,9 +171,17 @@ async def decide(body: Decision, db: BusinessStore):
     if body.learning_topic:
         from ..intelligence.evidence_checks import safe_topic
         require(safe_topic(body.learning_topic), "Choose a concise non-private learning topic.", 422)
+    if body.action == "campaign":
+        await db.profile()
     data = body.model_dump(mode="json")
     data.update(author=db.user_id, title=redact(body.title), goal=redact(body.goal) if body.goal else None)
     return await db.insert("owner_decisions", data)
+
+
+@router.get("/assignments")
+async def assigned_decisions(db: BusinessStore, offset: int = Query(0, ge=0)):
+    return await db.rows("owner_decisions", assignee="eq." + db.user_id, order="updated_at.desc,id",
+                         select="id,title,goal,status,due_at,updated_at,resolution", offset=offset, limit=100)
 
 
 @router.get("/decisions")
@@ -155,14 +192,18 @@ async def decisions(db: BusinessStore, offset: int = Query(0, ge=0)):
 
 @router.put("/decisions/{decision_id}")
 async def progress(decision_id: UUID, body: Progress, db: BusinessStore):
-    db.owner()
+    scope = {}
+    if db.role != "owner":
+        require("assignee" not in body.model_fields_set and body.status in ("active", "resolved"),
+                "Only owners can assign or cancel tasks.", 403)
+        scope = {"assignee": "eq." + db.user_id, "status": "in.(open,active)"}
     await member(db, body.assignee)
     require(body.status != "resolved" or body.resolution, "Record the resolution.", 422)
     changes = {"status": body.status, "resolution": redact(body.resolution) if body.resolution else None,
                "updated_at": now().isoformat()}
     if "assignee" in body.model_fields_set:
         changes["assignee"] = str(body.assignee) if body.assignee else None
-    return await db.change("owner_decisions", decision_id, changes, updated_at="eq." + body.updated_at.isoformat())
+    return await db.change("owner_decisions", decision_id, changes, **scope, updated_at="eq." + body.updated_at.isoformat())
 
 
 @router.get("/decisions/{decision_id}")

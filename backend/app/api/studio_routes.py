@@ -16,9 +16,11 @@ from ..database.supabase_client import now, require
 from ..intelligence.creative_context import check_release, live_profile, session_scope
 from ..media.graphic_composition import clean_image
 from ..security.access_control import BusinessStore
+from ..security.input_sanitization import redact, suspicious
 from ..workflows.policy import design_failure
 from ..workflows.monitoring import monitor
-from ..workflows.content_validation import rule_failure, validate
+from ..workflows.media_review import confirm_media
+from ..workflows.content_validation import require_verified_facts, rule_failure, validate
 from ..workflows.design_generation import Design, generate, load_assets
 
 router = APIRouter(prefix="/businesses/{business_id}/studio", tags=["studio"])
@@ -69,13 +71,21 @@ class Edit(BaseModel):
     regenerate: bool = False
     scheduled_at: AwareDatetime | None = None
     render: UUID | None = None
+    review_id: UUID | None = None
+    confirmed_media: bool = False
     orientation: Literal["portrait", "landscape"] = "portrait"
     instagram: bool = False
 
 
 async def edit(db, body):
+    require(not suspicious(body.instruction), "Remove unsafe instructions.", 422)
+    body.instruction = redact(body.instruction)
     job = None
     design = body.design.model_dump(mode="json")
+    if body.action == "generate":
+        for field in ("headline", "caption", "detail", "cta"):
+            require(redact(design[field]) == design[field] and not suspicious(design[field]),
+                    "Remove private or unsafe design text before generating.", 422)
     data = {"brief": body.instruction or design["headline"] or "Studio design"}
     result = {}
     if body.post_id:
@@ -83,7 +93,21 @@ async def edit(db, body):
         require(job["kind"] == "post" and job["status"] in ("ready", "review", "blocked", "escalated"),
                 "This post is locked. Open a new draft.")
         require(job["updated_at"] == body.updated_at, "Post changed. Reload before editing.")
-        data, result = job["input"], job["result"] or {}
+        from copy import deepcopy
+        data, result = dict(job["input"]), deepcopy(job["result"] or {})
+        require_verified_facts(result)
+        if body.action != "approve":
+            result.pop("revision_incomplete", None)
+        else:
+            require(not result.get("revision_incomplete"), "Complete the revision before approval.")
+        require((result.get("concept") or {}).get("format") != "carousel",
+                "Edit the carousel through slide revisions.")
+        if body.action != "approve":
+            result.pop("media_review", None)
+            if result.get("studio"):
+                data.pop("asset_id", None)
+        if body.action == "generate":
+            require(job.get("failed_revisions", 0) < 3, "Save a manual edit after three failed revisions.")
     if body.session_id:
         data = {**data, "session_id": str(body.session_id)}
         await session_scope(db, data)
@@ -100,9 +124,12 @@ async def edit(db, body):
     require(0 <= body.parent < len(versions) or (not versions and body.parent == -1),
             "Unknown parent version.")
     refs = list(dict.fromkeys(map(str, body.refs)))
-    if profile:
+    if body.action == "generate":
         refs = list(dict.fromkeys([*refs, *profile["data"]["creative_direction"]["references"]]))[:8]
-    assets = await load_assets(db, [design["photo"], *refs, design["logo"], body.render])
+    scene_ids = [scene["asset_id"] for scene in design["scenes"] if scene.get("asset_id")]
+    assets = await load_assets(db, [design["photo"], *refs, design["logo"], body.render, *scene_ids])
+    require(all(assets[key]["mime"] in ("image/jpeg", "video/mp4") for key in scene_ids),
+            "Use a JPEG or MP4 for scene footage.", 422)
     if design["photo"]:
         require(assets[design["photo"]]["mime"].startswith(("image/", "video/")), "Invalid background.")
     if design["logo"]:
@@ -157,9 +184,15 @@ async def edit(db, body):
         problem = design_failure(brand, design)
         require(not problem, problem)
         titles = [design["headline"], *[scene["title"] for scene in design["scenes"]]]
-        text = "\n".join([design[k] for k in ("caption", "detail", "cta")] + titles)
+        narration = (result.get("concept") or {}).get("narration", result.get("narration", ""))
+        text = "\n".join([design[k] for k in ("caption", "detail", "cta")] + titles + [narration])
         problem = rule_failure(text, brand, max(when or now(), now()))
         require(not problem, problem)
+        require(job and not job.get("correction") and parent >= 0 and parent == studio["current"]
+                and design == versions[parent]["design"] and design["caption"] == result.get("text")
+                and data == job["input"] and refs == versions[parent]["refs"],
+                "Save the current design and review that exact version first.")
+        require(body.review_id and body.confirmed_media, "Preview and confirm the final render first.", 422)
         yield {"phase": "Checking copy against brand rules"}
         problem = await validate(Writer(version["records"]), text, brand)
         require(not problem, problem)
@@ -167,20 +200,24 @@ async def edit(db, body):
         if body.instagram:
             from ..config import settings
             require(settings.enable_delivery, "Instagram delivery is disabled. Approve for the calendar only.")
-            from ..integrations.instagram_publishing import account
-            account_id, _ = account(db.id)
+            from ..integrations.instagram_connections import connected
+            account_id, _ = await connected(db.id)
+        result["media_review"] = await confirm_media(db, job, body, profile, account_id, when, body.orientation)
         data = {**data, "asset_id": str(body.render)}
         version.update(label="Approved", orientation=body.orientation, render=str(body.render))
         updates.update(status="approved", risk="standard", approval_mode="owner", approved_by=db.user_id, approved_at=now().isoformat(),
                        profile_revision=profile["revision"], account_id=account_id,
                        scheduled_at=(when or now()).isoformat())
     version.update(parent=parent, created_at=now().isoformat())
+    if data.get("session_id"):
+        action = {"save": "edit", "generate": "regenerate", "approve": "approve"}[body.action]
+        version["feedback_event"] = dict(actor=db.user_id, action=action, instruction=body.instruction)
     studio["current"] = len(versions)
     versions.append(version)
     result["text"] = version["design"]["caption"]
     if job:
         if body.action != "approve":
-            updates.update(approved_by=None, approved_at=None, account_id=None)
+            updates.update(approved_by=None, approved_at=None, account_id=None, correction=None)
         saved = await db.transition(job, input=data, result=result, **updates)
     else:
         saved = await db.insert("marketing_jobs", dict(kind="post", request_key="studio:" + str(uuid4()),

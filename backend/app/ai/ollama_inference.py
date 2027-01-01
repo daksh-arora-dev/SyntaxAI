@@ -1,7 +1,7 @@
 from typing import Literal
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..config import settings
 from ..workflows.monitoring import record_call
@@ -17,6 +17,8 @@ class Classification(BaseModel):
     sarcasm: bool = False
     human_requested: bool = False
     product_query: bool = False
+    purchase_ready: bool = False
+    need: str = Field(default="", max_length=60)
     topic: Literal["price", "availability", "delivery", "booking", "hours", "quality",
                    "returns", "service", "product", "other"] = "other"
     humour_response: Literal["enjoyed", "fatigued", "unknown"] = "unknown"

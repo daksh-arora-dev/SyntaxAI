@@ -2,7 +2,7 @@
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Query
-from pydantic import AwareDatetime, Field
+from pydantic import AwareDatetime, Field, SecretStr
 
 from ..database.supabase_client import now, require
 from ..integrations.instagram_history import describe, import_post, media_page
@@ -12,6 +12,32 @@ from ..security.input_sanitization import redact, suspicious
 from .campaign_routes import Key
 
 router = APIRouter(prefix="/businesses/{business_id}/onboarding", tags=["onboarding"])
+
+
+class Connection(Input):
+    token: SecretStr
+    expires_at: AwareDatetime
+
+
+@router.put("/instagram/connection")
+async def link_instagram(body: Connection, db: BusinessStore):
+    from ..integrations.instagram_connections import connect
+    db.owner()
+    return await connect(db, body.token.get_secret_value(), body.expires_at)
+
+
+@router.get("/instagram/connection")
+async def connection(db: BusinessStore):
+    db.owner()
+    return await db.rows("instagram_connections", select="account_id,updated_at,expires_at")
+
+
+@router.delete("/instagram/connection")
+async def unlink(db: BusinessStore):
+    from ..database.supabase_client import rpc
+    db.owner()
+    await rpc("save_instagram", tenant=db.id, actor=db.user_id, identifier=None, token=None, expires=None)
+    return {"disconnected": True}
 
 
 class Example(Input):

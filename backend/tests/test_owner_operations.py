@@ -117,7 +117,10 @@ def test_verify_fact_and_limit_revisions(api):
     with patch("app.api.approval_routes.rpc", AsyncMock(return_value={"status": "queued"})) as rpc:
         assert client.post(path, json=body).status_code == 202
         assert rpc.await_args.kwargs["payload"]["fact_key"] == "hours"
-    job["version"] = 4
+    job.update(version=4, failed_revisions=0)
+    with patch("app.api.approval_routes.rpc", AsyncMock(return_value={"status": "queued"})):
+        assert client.post(path, json=body).status_code == 202
+    job["failed_revisions"] = 3
     assert client.post(path, json=body).status_code == 409
     assert client.post(path, json={"feedback": "Manual edit", "manual_text": "Open 9-5"}).status_code == 202
 

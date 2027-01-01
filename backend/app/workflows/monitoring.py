@@ -9,7 +9,7 @@ from time import monotonic
 from ..database.supabase_client import now, require
 
 _calls = ContextVar("model_calls", default=None)
-WORKFLOW_VERSION = "2027.01.01.1"
+WORKFLOW_VERSION = "2027.01.02.2"
 
 
 def record_call(model, instruction=None, tokens=0, media=False):

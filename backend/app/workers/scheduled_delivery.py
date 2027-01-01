@@ -24,14 +24,20 @@ async def deliver(job):
     except HTTPException as exc:
         await db.transition(current, "blocked", reason=failure(exc))
     except httpx.HTTPStatusError as exc:
-        if exc.response.status_code == 429 and current["delivery_attempts"] < 3:
+        if ((exc.response.status_code == 429 or (not current.get("dispatched_at") and
+                exc.response.status_code >= 500)) and current["delivery_attempts"] < 3):
             delay = timedelta(minutes=2 ** current["delivery_attempts"])
             await db.transition(current, "approved", retry_after=(now() + delay).isoformat(),
-                                reason="Instagram rate limit")
+                                reason="Instagram preparation or rate limit")
             return
         state = "failed" if exc.response.status_code in (400, 401, 403, 404, 422, 429) else "uncertain"
         await db.transition(current, state, reason=failure(exc))
     except Exception as exc:
+        if (not current.get("dispatched_at") and isinstance(exc, (httpx.TransportError, TimeoutError))
+                and current["delivery_attempts"] < 3):
+            await db.transition(current, "approved", retry_after=(now()+timedelta(minutes=5)).isoformat(),
+                                reason="Preparation interrupted before dispatch")
+            return
         status = "uncertain" if current.get("dispatched_at") else "failed"
         await db.transition(current, status, reason=failure(exc))
     else:

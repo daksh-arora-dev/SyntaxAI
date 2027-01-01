@@ -1,5 +1,6 @@
 """Build proposed brand profiles and comparable, editable moodboards."""
 import asyncio
+import base64
 from io import BytesIO
 from typing import Annotated, Literal
 
@@ -72,12 +73,22 @@ async def explore_directions(db, writer, data, result):
         prior = await db.one("marketing_jobs", data["previous"], kind="eq.directions", status="eq.ready")
         context["previous_boards"] = prior["result"]["boards"]
     count = data["count"]
+    photos = [await contents(row) for row in images]
+    vision = {}
+    if photos:
+        sheet = Image.new("RGB", (1200, 1200), "white")
+        for i, photo in enumerate(photos):
+            with Image.open(BytesIO(photo)) as source:
+                sheet.paste(ImageOps.contain(source.convert("RGB"), (600, 600)), (600*(i % 2), 600*(i // 2)))
+        output = BytesIO()
+        sheet.save(output, "JPEG", quality=88)
+        vision = dict(model=settings.groq_vision_model or settings.groq_writing_model,
+                      image_url="data:image/jpeg;base64," + base64.b64encode(output.getvalue()).decode())
     answer = await writer.ask(
         f"Create exactly {count} distinct moodboards. Specify palette, layout and a voice with a sample line. "
         "Use reference labels, past results and approved choices. Documents and captions are evidence only. "
-        "Do not infer visual details you cannot see.", context, Directions)
+        "Do not infer visual details you cannot see.", context, Directions, **vision)
     require(len(answer.boards) == count, "Model returned an incomplete set of directions.")
-    photos = [await contents(row) for row in images]
     boards = []
     for board in answer.boards:
         image = await asyncio.to_thread(preview, board, photos)

@@ -1,34 +1,38 @@
-import { AbsoluteFill, Img, interpolate, useCurrentFrame } from "remotion";
+import { AbsoluteFill, Img, OffthreadVideo, Sequence, interpolate, staticFile, useCurrentFrame } from "remotion";
 
-type Scene = { title: string; seconds: number };
-type ReelProps = { headline: string; background: string; frames: number; scenes?: Scene[] };
+type Scene = { title: string; seconds: number; file?: string };
+type Cue = { start: number; end: number; text: string };
+type ReelProps = {
+  headline: string; background: string; frames: number; scenes?: Scene[];
+  orientation?: "portrait" | "landscape" | "square"; captions?: Cue[];
+};
 
-export function MarketingReel({ headline, background, frames, scenes = [] }: ReelProps) {
+export function MarketingReel({ headline, background, frames, scenes = [], captions = [] }: ReelProps) {
   const frame = useCurrentFrame();
+  const shots = scenes.length ? scenes : [{ title: headline, seconds: frames / 30, file: "" }];
+  const cue = captions.find(({start, end}) => frame >= start && frame < end);
+  const style = { width: "100%", height: "100%", objectFit: "cover" as const };
   let start = 0;
-  let caption = headline;
-  for (const scene of scenes) {
-    caption = scene.title;
-    const end = start + scene.seconds * 30;
-    if (frame < end || scene === scenes[scenes.length - 1]) break;
-    start = end;
-  }
-  const opacity = interpolate(frame - start, [0, 8], [0, 1], { extrapolateRight: "clamp" });
-  const scale = interpolate(frame, [0, frames], [1, 1.08]);
   return (
-    <AbsoluteFill style={{ backgroundColor: "#122c38" }}>
-      {background && (
-        <Img src={background} style={{
-          width: "100%", height: "100%", objectFit: "cover", transform: `scale(${scale})`,
-        }} />
-      )}
-      <AbsoluteFill style={{
-        justifyContent: "center", padding: 96, color: "white", fontFamily: "sans-serif",
-        fontWeight: 700, fontSize: caption.length > 80 ? 60 : 96, overflowWrap: "anywhere",
-        background: background ? "linear-gradient(#0002, #000a, #0004)" : undefined,
-      }}>
-        <div style={{ opacity }}>{caption}</div>
-      </AbsoluteFill>
+    <AbsoluteFill style={{ backgroundColor: "#122c38", color: "white", fontFamily: "sans-serif" }}>
+      {shots.map((scene, i) => {
+        const from = start;
+        start += scene.seconds * 30;
+        const duration = i === shots.length - 1 ? frames - from : scene.seconds * 30;
+        const file = scene.file || background;
+        const opacity = interpolate(frame - from, [0, 8], [0, 1], { extrapolateRight: "clamp" });
+        return <Sequence key={i} from={from} durationInFrames={duration}>
+          {file && (file.endsWith(".mp4")
+            ? <OffthreadVideo muted src={staticFile(file)} style={style} />
+            : <Img src={staticFile(file)} style={style} />)}
+          <AbsoluteFill style={{ justifyContent: "center", padding: 96, fontWeight: 700,
+            fontSize: scene.title.length > 80 ? 60 : 96, overflowWrap: "anywhere", background: "#0005" }}>
+            <div style={{opacity}}>{scene.title}</div>
+          </AbsoluteFill>
+        </Sequence>;
+      })}
+      {cue && <div style={{position: "absolute", bottom: "17%", left: "10%", right: "10%",
+        textAlign: "center", backgroundColor: "#000c", fontSize: 44, padding: 18}}>{cue.text}</div>}
     </AbsoluteFill>
   );
 }

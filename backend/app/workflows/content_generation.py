@@ -20,6 +20,16 @@ async def process_media(db, kind, data):
     from ..media.image_generation import generate_image
     from ..media.video_rendering import reel
 
+    if not data.get("source_id") and data.get("brief"):
+        from ..database.supabase_client import require
+        from ..ai.groq_inference import Writer
+        from ..intelligence.creative_context import live_profile
+        from .content_validation import validate
+        brand = (await live_profile(db, data, task="design"))["data"]
+        require(not brand["paused"], "Generation paused.")
+        problem = await validate(Writer(), data["brief"] + "\n" + data.get("narration", ""), brand)
+        require(not problem, problem)
+
     if data.get("source_id"):
         from ..database.supabase_client import now, require
         from ..ai.groq_inference import Writer
@@ -27,13 +37,29 @@ async def process_media(db, kind, data):
         from .content_validation import validate
 
         job = await db.one("marketing_jobs", data["source_id"])
-        profile = await live_profile(db, job["input"])
+        require(job["status"] in ("ready", "review"), "This render request is no longer current.")
+        require(not data.get("source_updated_at") or job["updated_at"] == data["source_updated_at"],
+                "The draft changed before rendering. Render the current version.")
+        profile = await live_profile(db, job["input"], task="design" if job["result"].get("studio") else "post")
         require(profile["revision"] == data["profile_revision"], "Brand or products changed.")
         await check_release(db, job, now())
         copy = "\n".join([data["brief"], data.get("narration", ""), *data.get("slides", []),
                           *[s["title"] for s in data.get("scenes", [])]])
         problem = await validate(Writer(), copy, profile["data"])
         require(not problem, problem)
+        if data.get("image_mode") == "studio":
+            from ..media.graphic_composition import studio_image
+            from .content_validation import outbound_copy
+            from .policy import design_failure
+            studio = job["result"]["studio"]
+            design = studio["versions"][studio["current"]]["design"]
+            problem = design_failure(profile["data"], design) or await validate(
+                Writer(), outbound_copy(job), profile["data"])
+            require(not problem, problem)
+            picture = await studio_image(db, design, data.get("asset_id"), data["orientation"])
+            asset = await db.save_asset(picture, "image/jpeg", data["brief"][:150])
+            return dict(asset_id=asset["id"], mime="image/jpeg", version=studio["current"],
+                        orientation=data["orientation"], source_updated_at=job["updated_at"])
 
     with tempfile.TemporaryDirectory() as temp:
         if data.get("slides"):
@@ -50,6 +76,4 @@ async def process_media(db, kind, data):
             content = await reel(db, data, Path(temp))
             mime = "video/mp4"
         asset = await db.save_asset(content, mime, data["brief"][:250])
-        if settings.enable_retrieval and kind == "image":
-            await db.enqueue("index", {"asset_id": asset["id"]})
         return {"asset_id": asset["id"], "mime": mime}

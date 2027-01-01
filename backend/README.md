@@ -12,6 +12,22 @@ Keep `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` and `FRONTEND_ORIGINS` on Render
 
 `GET /businesses` lists the current user's memberships. `POST /businesses` takes `{"name":"Coffee House"}` and creates the owner membership in the same transaction. The API verifies the user's access token and checks membership through row-level security before accessing business data. Members can read the brand and assets. Owners control jobs, memory, outcomes and delivery.
 
+## Deployment order
+
+Stop the old worker and apply only missing migrations, in filename order. After the Phase 1 review migration, apply the following files.
+
+1. [20270102100000_delivery_and_measurements.sql](supabase/migrations/20270102100000_delivery_and_measurements.sql)
+2. [20270102110000_inbox_campaigns_and_studio.sql](supabase/migrations/20270102110000_inbox_campaigns_and_studio.sql)
+3. [20270102120000_media_search_and_governance.sql](supabase/migrations/20270102120000_media_search_and_governance.sql)
+
+Deploy the matching API and worker together. Leave publishing, automatic replies, managed credentials, audio transcription, metrics polling and external notifications off until explicitly configured. The current frontend will need the media review integration before it can approve rendered posts.
+
+For optional features see [the workflow guide](WORKFLOWS.md). Managed connections use Supabase Vault and an existing Instagram Login token. Set `MANAGED_INSTAGRAM=true` on both services and `SYNC_INSTAGRAM_METRICS=true` on one worker for automatic measurements. Audio transcription sends audio to Groq only when `GROQ_TRANSCRIPTION_MODEL` is configured. Use the media extras and a Chromium installation for scheduled carousels. Run the release checks with `uv run --extra analytics python check_release.py`.
+
+## Phase 1 upgrade
+
+Stop delivery workers, apply [the review migration](supabase/migrations/20270102090000_review_integrity_and_revisions.sql) after the monitoring migration, then complete the deployment order above. Pending media approvals return to review as blocked drafts. The new media approval API requires a saved version, a 15-minute review receipt and explicit confirmation. [See blocks 09–11](WORKFLOWS.md#09--validation-and-approval) for payloads, case handling and product corrections. Text-only approvals keep their existing API.
+
 ## Creative Studio
 
 Open **Creative studio** for a new post, or choose **Review** on a post in Calendar, Reviews or Campaigns. Both paths use the same editor. Owners can save drafts before adding a brand profile. Generation and approval use the current profile.
@@ -39,7 +55,7 @@ For a local API, set the publishable key too. Run `pnpm dev:api` at the reposito
 | New business | Use `/onboarding` to select historical examples and generate moodboards, then save the approved brand. |
 | Store, survey or CRM | Optional `SOURCE_CONNECTIONS` on the API. See the signing example in block 02. |
 | Monitoring | Review `/monitoring` and set optional limits per task. Block 17 documents alerts, rates and resuming paused work. |
-| Delivery checks | JPEGs use Pillow. Install ffprobe next to FFmpeg on the publishing worker for MP4 verification. |
+| Delivery checks | JPEGs use Pillow. MP4 review requires FFmpeg and ffprobe on the API host. The Dockerfile installs both. Use a vision-capable Groq writing model. The owner reviews audio and all video frames. |
 | Automatic FAQ replies | Keep `ENABLE_AUTO_REPLIES=false` for the hackathon. Only an exact saved FAQ with owner opt-in can qualify. See block 12. |
 | Customer classification | Start Ollama and pull `qwen3.5:2b`. Unavailable classification sends replies to owner review. |
 | Vector retrieval | Set `ENABLE_RETRIEVAL=true` on API and worker. Pull `embeddinggemma:300m` in Ollama. Include `--extra local` in the worker command for SigLIP. New memories and images get indexing jobs. Both vector spaces use 768 dimensions. |
@@ -70,8 +86,8 @@ All paths below are relative to `/businesses/{business_id}`. Pass `Authorization
 
 2. Upload an optional raw JPEG or PNG body, up to 10 MB, using `POST /assets?label=Storefront`. Use `GET /assets` for IDs and `GET /assets/{id}` for a temporary link. Include `asset_id` in a post to attach media.
 3. Submit `POST /jobs` with `{"kind":"post","brief":"Introduce the espresso","style":"casual"}`. Send a UUID in `Idempotency-Key` and reuse it for retries of the same request.
-4. Poll `GET /jobs/{id}`. A post or reply reaching `review` has passed text checks. Inspect its exact text and media. Use `POST /jobs/{id}/revise` with `{"feedback":"Make it shorter"}` to create a new version. Include `manual_text` for an owner edit, or `asset_id` for a new attachment. An escalation or three generated revisions requires owner text.
-5. Send `{}` to `POST /jobs/{id}/approve` for manual use. Retrieve the approved text and optional media link with `GET /jobs/{id}/export`. For scheduling, supply a timezone-aware ISO timestamp in `scheduled_at`. The calendar accepts `GET /calendar?start=2027-01-01T00:00:00Z&end=2027-02-01T00:00:00Z`.
+4. Poll `GET /jobs/{id}`. A post or reply reaching `review` has passed text checks. Inspect its exact text and media. Use `POST /jobs/{id}/revise` with `{"feedback":"Make it shorter"}` to create a new version. Include `manual_text` for an owner edit, or `asset_id` for a new attachment. An escalation or three failed generated revisions requires owner text.
+5. For manual text-only posts and replies send `{}` to `POST /jobs/{id}/approve`. For final media, [preview and confirm the files](WORKFLOWS.md#approving-a-final-image-carousel-or-video) first. Use `GROQ_VISION_MODEL` when the writing model cannot process images. Retrieve the approved text and optional media link with `GET /jobs/{id}/export`. For scheduling, supply a timezone-aware ISO timestamp in `scheduled_at`. The calendar accepts `GET /calendar?start=2027-01-01T00:00:00Z&end=2027-02-01T00:00:00Z`.
 6. Use `POST /jobs/{id}/cancel` before delivery starts. `POST /jobs/{id}/retry` requeues failed generation or returns a confirmed publishing failure to review. An uncertain send requires checking the original platform before any further action.
 
 ## Job types and reporting
@@ -84,7 +100,7 @@ All paths below are relative to `/businesses/{business_id}`. Pass `Authorization
 | `{"kind":"insights","brief":"Which topics recur?"}` | Analysis of reported outcomes, review history and repeated topics from customer messages. |
 | `GET /jobs?kind=reply&status=escalated` | Owner inbox filtered by task and status. Other filters include `offset` and `limit`. |
 | `POST /memory` | Save an explicit preference with `category`, `content` and optional `expires_at`. Read with `GET /memory` and forget with `DELETE /memory/{id}`. |
-| `POST /outcomes` | Record a metric increment with unique `source_id` UUID, optional `job_id`, `metric`, `value` and `observed_at`. Use `POST /jobs/{id}/metrics` for Instagram like and comment snapshots. |
+| `POST /outcomes` | Record a metric increment with unique `source_id` UUID, optional `job_id`, `metric`, `value` and `observed_at`. Use `POST /jobs/{id}/metrics` for Instagram engagement and reach snapshots. |
 | `GET /dashboard/briefing` | Owner briefing, previous-period comparison, urgent conversations and decisions. |
 | `GET /policy` | Current policy and revision. Use `PUT /policy` for versioned updates. |
 | `GET /jobs/{id}/history` | Revision family and delivery authorization audit. |

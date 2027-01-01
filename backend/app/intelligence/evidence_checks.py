@@ -102,7 +102,13 @@ def assess(tenant, observations, profile, memory, now):
                        category=CATEGORIES[stream], counterexample=negative, confidence=round(confidence, 4),
                        evidence={"sources": sorted(sources), "independent": len(votes),
                                  "support": yes, "opposition": no, "latest": latest.at.isoformat()})
-        blocked = topic in controls or any(term in topic for term in banned) or any(
+        rules = profile.get("policy", {}).get("rules", {})
+        relevant = [rule for key, rule in rules.items() if scope == "all" or key in ("all", scope)
+                    or (key == "post" and scope in ("design", "campaign"))]
+        locked = any(topic in {normalize(k) for k in rule.get("locks", {})} or
+                     any(normalize(term) in topic for term in rule.get("banned_phrases", []))
+                     for rule in relevant)
+        blocked = locked or topic in controls or any(term in topic for term in banned) or any(
             row["source"] == "owner" and not row.get("deleted_at") and not row["retired"]
             and (not row.get("expires_at") or datetime.fromisoformat(row["expires_at"]) > now)
             and (row.get("pattern_key") == key or (row["topic"] == topic and overlaps(row, pattern)))

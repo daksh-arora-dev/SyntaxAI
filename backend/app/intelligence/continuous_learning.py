@@ -14,7 +14,7 @@ def date(value):
 
 def owner_choices(feedback, posts):
     for row in feedback:
-        if not row.get("evidence_key") or not row["style"]:
+        if row.get("action") == "edit" or not row.get("evidence_key") or not row["style"]:
             continue
         yield Observation("owner", row["style"], row["id"], row["evidence_key"],
                           row["action"] != "reject", date(row["created_at"]),
@@ -45,6 +45,34 @@ def audience_signals(replies):
         if label.get("humour_response") in ("enjoyed", "fatigued"):
             yield Observation("community", "humour", positive=label["humour_response"] == "enjoyed",
                               scope="reply", **common)
+
+
+def emerging_needs(rows):
+    from .customer_insights import topics
+    from .evidence_checks import safe_topic
+    labels = []
+    for row in rows:
+        tag = row.get("classification") or {}
+        value = (tag.get("need") or "").casefold().strip()
+        if (row.get("participant") and row["status"] not in ("quarantined", "cancelled")
+                and tag.get("intent") in ("lead", "question", "complaint") and safe_topic(value)
+                and 2 <= len(value.split()) <= 4 and all(w.isalpha() for w in value.split())):
+            labels.append((value, row))
+    if len(labels) < 3:
+        return
+    try:
+        names = topics([value for value, _ in labels])
+    except ImportError:
+        return
+    for name in names:
+        if " " not in name:
+            continue
+        matches = [row for value, row in labels if " " + name + " " in " " + value + " "]
+        if len({r["participant"] for r in matches}) < 3:
+            continue
+        for row in matches:
+            yield Observation("customer", "need " + name, row["id"], row["participant"], True,
+                              date(row["created_at"]), fingerprint=row.get("fingerprint") or "")
 
 
 def decision_signals(decisions, outcomes):
@@ -166,8 +194,12 @@ async def evaluate(db, token):
     decisions = [row async for row in collected(db, "owner_decisions", status="eq.resolved",
                   select="id,learning_topic,created_at", order="id", learning_topic="not.is.null")]
     originals = [row for row in replies if row["version"] == 1]
-    observations = [*owner_choices(feedback, posts), *audience_signals(originals),
+    observations = [*owner_choices(feedback, posts), *audience_signals(originals), *emerging_needs(originals),
                     *result_signals(posts, outcomes, rejected, replies), *decision_signals(decisions, outcomes), *external]
+    preferences = await db.rows("campaign_preferences", action="in.(lock,remember)")
+    for rule in preferences:
+        memory.append(dict(source="owner", topic=rule["style"], scope="all", retired=False,
+                           expires_at=rule.get("expires_at"), campaign_id=rule["campaign_id"]))
     report = assess(db.id, observations, profile, memory, current)
     # Only attach visuals that still exist, belong to the tenant and can be indexed by SigLIP.
     linked = [p for p in report["patterns"] if p.get("asset_id")]

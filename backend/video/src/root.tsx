@@ -11,7 +11,9 @@ export function VideoRoot() {
       fps={30}
       durationInFrames={150}
       defaultProps={{ headline: "Your headline", background: "", frames: 150 }}
-      calculateMetadata={({ props }) => ({ durationInFrames: props.frames })}
+      calculateMetadata={({ props }) => ({ durationInFrames: props.frames,
+        width: props.orientation === "landscape" ? 1920 : 1080,
+        height: props.orientation === "portrait" || !props.orientation ? 1920 : 1080 })}
     />
   );
 }

@@ -67,6 +67,15 @@ async def api_audit(request: Request, call_next):
             business = UUID(str(business)) if business else None
         except ValueError:
             business = None
+        actor = getattr(request.state, "actor", None)
+        if business and actor and (status >= 400 or request.method != "GET" or
+                any(item in route for item in ("assets", "memory", "export", "jobs", "inbox"))):
+            from .database.database_operations import Store
+            try:
+                await Store(business).insert("access_audit", dict(actor=actor, resource=route,
+                                             operation=request.method, status=status))
+            except Exception:
+                logging.warning("Access audit unavailable for business %s", business)
         logging.getLogger("uvicorn.error").log(
             logging.WARNING if status >= 400 else logging.INFO,
             "api method=%s route=%s business=%s status=%s ms=%s", request.method, route,

@@ -8,6 +8,7 @@ import httpx
 from fastapi import HTTPException
 
 from ..config import settings
+from .instagram_connections import connected
 from ..database.supabase_client import now, require, rpc
 from ..workflows.content_validation import release_checks
 from ..workflows.policy import faq_answer
@@ -34,8 +35,44 @@ def account(tenant):
     raise HTTPException(503, "Connect this business in META_ACCOUNTS.")
 
 
+async def prepare(client, identifier, params):
+    response = await client.post(f"{identifier}/media", data=params)
+    response.raise_for_status()
+    key = str(response.json()["id"])
+    require(key.isdecimal(), "Invalid Instagram container.")
+    for _ in range(24):
+        status = await client.get(key, params={"fields": "status_code"})
+        status.raise_for_status()
+        state = status.json()["status_code"]
+        if state == "FINISHED":
+            return key
+        require(state == "IN_PROGRESS", "Instagram could not prepare the media.")
+        await asyncio.sleep(5)
+    raise HTTPException(504, "Media preparation timed out.")
+
+
+async def prepare_post(client, db, identifier, text, files):
+    params = {"caption": text}
+    if len(files) > 1:
+        require(2 <= len(files) <= 10 and all(f["mime"] == "image/jpeg" for f in files),
+                "A carousel requires two to ten images.")
+        children = []
+        for file in files:
+            children.append(await prepare(client, identifier, {
+                "image_url": await db.asset_url(file["id"]), "is_carousel_item": "true"}))
+        params.update(media_type="CAROUSEL", children=",".join(children))
+    else:
+        file = files[0]
+        link = await db.asset_url(file["id"])
+        if file["mime"] == "video/mp4":
+            params.update(media_type="REELS", video_url=link)
+        else:
+            params["image_url"] = link
+    return await prepare(client, identifier, params)
+
+
 async def publish(db, job):
-    identifier, token = account(db.id)
+    identifier, token = await connected(db.id)
     require(identifier == job["account_id"], "Account changed.")
     require(re.fullmatch(r"v\d+\.\d+", settings.meta_graph_version), "Check META_GRAPH_VERSION.")
     base = settings.instagram_api_url + "/"
@@ -46,28 +83,9 @@ async def publish(db, job):
     async with httpx.AsyncClient(base_url=base, timeout=30,
                                  headers={"Authorization": "Bearer " + token}) as client:
         if job["kind"] == "post":
-            asset = await db.one("marketing_assets", data["asset_id"], select="mime")
-            from ..media.media_validation import inspect_media
-            await inspect_media(db, data["asset_id"], asset["mime"])
-            link = await db.asset_url(data["asset_id"])
-            params = {"caption": text}
-            if asset["mime"] == "video/mp4":
-                params.update(media_type="REELS", video_url=link)
-            else:
-                params["image_url"] = link
-            container = await client.post(f"{identifier}/media", data=params)
-            container.raise_for_status()
-            creation_id = container.json()["id"]
-            for _ in range(24):
-                status = await client.get(creation_id, params={"fields": "status_code"})
-                status.raise_for_status()
-                state = status.json()["status_code"]
-                if state == "FINISHED":
-                    break
-                require(state == "IN_PROGRESS", "Instagram could not prepare the media.")
-                await asyncio.sleep(5)
-            else:
-                raise HTTPException(504, "Media preparation timed out.")
+            from ..workflows.media_review import verify_files
+            files = await verify_files(db, job)
+            creation_id = await prepare_post(client, db, identifier, text, files)
             path = f"{identifier}/media_publish"
             body = {"creation_id": creation_id}
         elif data["channel"] == "dm":
@@ -97,7 +115,7 @@ async def publish(db, job):
 
 
 async def container_status(db, job):
-    identifier, token = account(db.id)
+    identifier, token = await connected(db.id)
     require(job["account_id"] == identifier, "Account changed.")
     container = job["container_id"]
     require(container.isdecimal(), "Invalid container ID.")

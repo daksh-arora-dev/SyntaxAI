@@ -91,6 +91,17 @@ async def alerts(db: BusinessStore, offset: int = Query(0, ge=0)):
     return await db.rows("workflow_controls", automatic="eq.true", order="created_at.desc,id", limit=100, offset=offset)
 
 
+@router.get("/history/{area}")
+async def measures(area: Literal["quality", "drift", "access", "incidents"], db: BusinessStore,
+                   offset: int = Query(0, ge=0)):
+    db.owner()
+    table, order = {"quality": ("release_quality", "last_seen.desc,task"),
+                    "drift": ("learning_changes", "recorded_at.desc,id"),
+                    "access": ("access_audit", "created_at.desc,id"),
+                    "incidents": ("operational_alerts", "created_at.desc,id")}[area]
+    return await db.rows(table, order=order, offset=offset, limit=100)
+
+
 @router.get("/controls/{task}")
 async def history(task: str, db: BusinessStore, offset: int = Query(0, ge=0)):
     db.owner()

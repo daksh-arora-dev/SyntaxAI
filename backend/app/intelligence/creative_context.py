@@ -72,7 +72,8 @@ async def direction(db, data, thread_id=None, remembered=None):
             if row["refs"] is not None:
                 refs.setdefault(row["session_id"], row["refs"])
             changes.append({k: row[k] for k in ("id", "action", "instruction", "style", "job_id")})
-    history = await db.rows("creative_feedback", select=FIELDS, order="created_at.desc",
+    history = await db.rows("creative_feedback", select=FIELDS + ",creative_sessions!inner(campaign_id)",
+                            **{"creative_sessions.campaign_id": "is.null"}, order="created_at.desc",
                             action="in.(remember,forget)", limit=500)
     explicit = [dict(item, style=style, action="remember") for style, item in (remembered or {}).items()]
     return {"recent_edits": changes[:20][::-1], "preferences": preferences([*explicit, *history]),
@@ -81,6 +82,14 @@ async def direction(db, data, thread_id=None, remembered=None):
 
 async def live_profile(db, data, *, thread_id=None, at=None, task="post"):
     profile = await db.profile()
+    if data.get("campaign_id"):
+        profile = {**profile, "creative_rules": dict(profile.get("creative_rules", {})),
+                   "remembered_styles": dict(profile.get("remembered_styles", {}))}
+        for preference in await db.rows("campaign_preferences", campaign_id="eq." + data["campaign_id"]):
+            if preference["action"] == "lock":
+                profile["creative_rules"].setdefault(preference["style"], preference["instruction"])
+            elif preference["action"] == "remember" and active(preference):
+                profile["remembered_styles"][preference["style"]] = preference
     brand = effective_brand(profile, task)
     product_ids = set(data.get("product_ids", []))
     query = {"id": "in.(" + ",".join(product_ids) + ")"} if product_ids else {}

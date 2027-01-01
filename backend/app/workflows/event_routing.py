@@ -1,6 +1,7 @@
 """Validate the route before inference and handle events that never generate outbound copy."""
 from datetime import datetime
 
+import httpx
 from fastapi import HTTPException
 
 from ..ai.ollama_inference import classify
@@ -28,13 +29,20 @@ async def authorize(db, job):
 
 async def review_feedback(data):
     require(data.get("consent"), "Review consent required.")
-    label = await classify(data["brief"])
+    try:
+        label = await classify(data["brief"])
+    except (httpx.HTTPError, KeyError, ValueError):
+        return {"status": "escalated", "risk": "human", "result": {},
+                "reason": "Classification unavailable. Review the feedback."}
     status = "ready"
     if label.intent == "spam" and not label.urgent and not label.human_requested:
         status = "quarantined"
     elif label.intent in ("sensitive", "complaint") or label.urgent or label.human_requested:
         status = "escalated"
-    return {"status": status, "result": {"classification": label.model_dump()}}
+    result = {"status": status, "result": {"classification": label.model_dump()}}
+    if status == "escalated":
+        result.update(risk="human", reason="Urgent feedback." if label.urgent else "Owner review required.")
+    return result
 
 
 async def catalog_change(db, data):

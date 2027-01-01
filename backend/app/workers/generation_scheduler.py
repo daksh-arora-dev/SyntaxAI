@@ -30,6 +30,22 @@ async def queue_due(campaign):
             continue
         await campaign_draft(db, campaign, index, slot=slot, automatic=True)
     if complete:
+        if data.get("replenish") and not campaign.get("renewal_stopped") and any(slot["paused"] for slot in slots):
+            return
+        if data.get("replenish") and not campaign.get("renewal_stopped"):
+            interval = timedelta(days=data["interval_days"])
+            last = max(datetime.fromisoformat(s["scheduled_at"]) for s in slots) if slots else max(
+                datetime.fromisoformat(at) for at in result["suggested_times"])
+            first = last + interval
+            while first <= now():
+                first += interval
+            dates = [first + i * interval for i in range(data["count"])]
+            if not result.get("expires_at") or dates[-1] < datetime.fromisoformat(result["expires_at"]):
+                follow = {**data, "slots": [{"at": d.isoformat(), "score": 1} for d in dates],
+                          "previous_campaign": campaign["id"]}
+                db.user_id = campaign.get("requested_by")
+                if db.user_id:
+                    await db.enqueue("campaign", follow, "renew:" + campaign["id"])
         await db.transition(campaign, "ready", result={**result, "drafts_queued": True})
 
 

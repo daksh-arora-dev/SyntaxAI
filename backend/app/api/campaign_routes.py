@@ -42,6 +42,9 @@ async def submit_job(body: Task, db: BusinessStore, key: Key = None):
         require(body.expires_at > now(), "Offer has expired.", 422)
     for product in set(body.product_ids):
         await db.one("products", product, select="id")
+    if body.replenish:
+        require(body.auto_generate and body.recurrence and body.recurrence.occurrences == body.count,
+                "Replenishment needs an automatic recurrence with one slot per post.", 422)
     if body.recurrence:
         require(not body.slots, "Supply either explicit or recurring times.", 422)
         repeat = body.recurrence
@@ -53,6 +56,8 @@ async def submit_job(body: Task, db: BusinessStore, key: Key = None):
     require(not body.auto_generate or (body.kind == "campaign" and body.slots),
             "Choose campaign times for automatic generation.", 422)
     data = body.model_dump(mode="json", exclude={"kind", "recurrence"})
+    if body.replenish:
+        data["interval_days"] = body.recurrence.every_days
     return await db.enqueue(body.kind, data, f"owner:{key or uuid4()}")
 
 
@@ -93,30 +98,48 @@ async def get_job(job_id: UUID, db: BusinessStore):
 
 
 @router.post("/jobs/{job_id}/render", status_code=202)
-async def render_concept(job_id: UUID, db: BusinessStore, key: Key = None, asset_id: UUID | None = None):
+async def render_concept(job_id: UUID, db: BusinessStore, key: Key = None, asset_id: UUID | None = None,
+                         orientation: str | None = None):
     """Render a validated campaign concept to private assets without authorizing delivery."""
     job = await get_job(job_id, db)
     require(job["kind"] == "post" and job["status"] in ("review", "ready"), "Select a draft.")
     profile = await db.profile()
-    require(profile["revision"] == job["profile_revision"], "Revalidate after brand changes.")
     result = job["result"]
+    # A manually saved Studio draft may never have run generation. Bind its first
+    # render to the live profile and recheck both revisions in the worker.
+    require(profile["revision"] == job.get("profile_revision") or
+            (result.get("studio") and not job.get("profile_revision")), "Revalidate after brand changes.")
     concept = result.get("concept", job["input"].get("planned_post", {}))
     design = {}
     if studio := result.get("studio"):
         design = studio["versions"][studio["current"]]["design"]
     kind = design.get("kind") or concept.get("format")
     require(kind in ("image", "carousel", "video", "reel"), "Choose a visual concept.")
-    background = str(asset_id) if asset_id else design.get("photo") or job["input"].get("asset_id")
+    background = str(asset_id) if asset_id else (design.get("photo") if studio else job["input"].get("asset_id"))
     if background:
         asset = await db.one("marketing_assets", background, select="mime")
-        require(asset["mime"] == "image/jpeg", "Use a JPEG background.", 422)
+        require(asset["mime"] == "image/jpeg" or (studio and kind == "image" and asset["mime"] == "image/png")
+                or (kind in ("reel", "video") and asset["mime"] == "video/mp4"),
+                "Use a JPEG or a video background.", 422)
+    require(orientation in (None, "portrait", "landscape", "square"), "Unknown orientation.", 422)
+    if studio:
+        require(orientation != "square", "Studio approval requires portrait or landscape.", 422)
+        orientation = orientation or ("landscape" if kind == "video" else "portrait")
     title = design.get("headline") or concept.get("headline") or result["text"][:160]
-    payload = dict(brief=title, asset_id=background, source_id=job["id"], profile_revision=profile["revision"],
+    payload = dict(brief=title, asset_id=background, source_id=job["id"], source_updated_at=job.get("updated_at"),
+                   orientation=orientation or {"video": "landscape", "reel": "portrait"}.get(kind, "square"),
+                   profile_revision=profile["revision"],
                    expires_at=result.get("expires_at"))
     if kind in ("reel", "video"):
         payload.update(scenes=design.get("scenes") or concept.get("scenes", []),
                        narration=concept.get("narration", ""))
+        for scene in payload["scenes"]:
+            if scene.get("asset_id"):
+                await db.one("marketing_assets", scene["asset_id"], select="mime")
         return await db.enqueue("video", payload, f"render:{key or uuid4()}")
+    if studio:
+        payload["image_mode"] = "studio"
+        return await db.enqueue("image", payload, f"render:{key or uuid4()}")
     require(background, "Choose a JPEG background for the poster or carousel.", 422)
     slides = concept.get("slides", []) if kind == "carousel" else [title]
     require(slides, "Add slide copy to the concept.")
@@ -181,6 +204,19 @@ class SlotEdit(Input):
     paused: bool | None = None
     locked: bool | None = None
     choice: int | None = Field(default=None, ge=0)
+
+
+@router.post("/campaigns/{campaign_id}/stop")
+async def stop_renewal(campaign_id: UUID, db: BusinessStore):
+    job = await get_job(campaign_id, db)
+    require(job["kind"] == "campaign" and job["input"].get("replenish"), "Select a recurring campaign.")
+    while True:
+        if not job.get("renewal_stopped"):
+            await db.change("marketing_jobs", job["id"], {"renewal_stopped": True}, kind="eq.campaign")
+        child = await db.rows("marketing_jobs", request_key="eq.renew:" + job["id"])
+        if not child:
+            return {"last_campaign": job["id"], "replenish": False}
+        job = child[0]
 
 
 @router.get("/campaigns/{campaign_id}/slots")

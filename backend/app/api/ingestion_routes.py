@@ -19,6 +19,21 @@ router = APIRouter(prefix="/businesses/{business_id}", tags=["intake"])
 hooks = APIRouter(tags=["source webhooks"])
 
 
+class Disposition(Input):
+    action: Literal["dismiss", "reprocess"]
+    replacement: str | None = Field(default=None, min_length=1, max_length=4000)
+
+
+@router.post("/intake/receipts/{receipt_id}/review")
+async def review_quarantine(receipt_id: UUID, body: Disposition, db: BusinessStore):
+    db.owner()
+    text = body.replacement
+    require((body.action == "reprocess") == bool(text), "Supply replacement text only for reprocessing.", 422)
+    require(not text or (redact(text) == text and not suspicious(text)), "Remove unsafe or private content.", 422)
+    return await rpc("review_quarantine", tenant=db.id, actor=db.user_id,
+                     receipt=str(receipt_id), replacement=text)
+
+
 class Privacy(Input):
     comments: bool = True
     direct_messages: bool = True

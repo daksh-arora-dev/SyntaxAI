@@ -24,6 +24,7 @@ Color = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
 
 
 class Scene(BaseModel):
+    asset_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     title: str = Field(max_length=160)
     seconds: int = Field(ge=1, le=15)
 
@@ -124,10 +125,15 @@ async def generate(db, profile, design, assets, refs, instruction, history, post
     references = []
     for item in refs:
         asset = assets[item]
+        from ..security.input_sanitization import redact, suspicious
         ref = {k: asset[k] for k in ("id", "label", "mime")}
+        require(not suspicious(ref["label"]), "Unsafe reference label.", 422)
+        ref["label"] = redact(ref["label"])
         if asset["mime"] in ("application/pdf", "text/plain"):
             try:
                 ref["text"] = await to_thread(document_text, await contents(asset), asset["mime"])
+                require(not suspicious(ref["text"]), "Unsafe reference.", 422)
+                ref["text"] = redact(ref["text"])
             except Exception as exc:
                 raise HTTPException(422, "Cannot read " + asset["label"] + ". Use a text PDF or UTF-8 file.") from exc
         references.append(ref)
@@ -146,6 +152,11 @@ async def generate(db, profile, design, assets, refs, instruction, history, post
              conversation=history, instruction=instruction, regenerate=regenerate), Revision)
     updated = {**design, **answer.design.model_dump(mode="json", exclude_unset=True)}
     updated["kind"] = design["kind"]
+    for scene in updated.get("scenes", []):
+        if scene.get("asset_id") and scene["asset_id"] not in assets:
+            scene.pop("asset_id")
+        elif scene.get("asset_id") is None:
+            scene.pop("asset_id", None)
     for key in ("photo", "logo"):
         item = updated[key]
         if item and (item not in assets or not assets[item]["mime"].startswith(
@@ -178,7 +189,7 @@ async def scheduled_design(db, job):
     draft = data["planned_post"]
     kind = draft.get("format", "image")
     design = Design(kind=kind, caption=draft["text"], logo=brand.get("logo_id"),
-                    headline=draft.get("headline", ""), cta=draft.get("cta", ""))
+                    headline=draft.get("headline", ""), cta=draft.get("cta", ""), scenes=draft.get("scenes", []))
     refs = [data["asset_id"]] if data.get("asset_id") else []
     refs.extend(brand["creative_direction"]["references"])
     refs.extend(p["asset_id"] for p in brand["products"] if p.get("asset_id") and data.get("product_ids"))
@@ -193,7 +204,8 @@ async def scheduled_design(db, job):
             output = version["design"]
             output.setdefault("caption", draft["text"])
             copy = "\n".join([output.get(k, "") for k in ("caption", "headline", "detail", "cta")]
-                             + [scene["title"] for scene in output.get("scenes", [])])
+                             + [scene["title"] for scene in output.get("scenes", [])]
+                             + [draft.get("narration", "")])
             problem = design_failure(brand, {**design.model_dump(), **output}) or await validate(
                 Writer(version.setdefault("records", [])), copy, brand)
             return dict(status="blocked" if problem else "ready", reason=problem, scheduled_at=at,

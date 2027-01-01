@@ -19,6 +19,13 @@ def rule_failure(text, brand, at=None):
     if brand.get("valid_until") and datetime.fromisoformat(brand["valid_until"]) <= (at or now()):
         return "Business facts have expired."
     named = [p for p in brand.get("products", []) if p["name"].casefold() in normalized]
+    if len(named) > 1:
+        for line in re.split(r"[;\n]|(?<=[.!?])\s+", text):
+            matches = [p for p in named if p["name"].casefold() in line.casefold()]
+            if len(matches) == 1:
+                issue = rule_failure(line, {**brand, "products": matches}, at)
+                if issue:
+                    return issue
     # Cross-product comparisons need the semantic check below to associate each value with its item.
     for product in named if len(named) == 1 else []:
         if product.get("stock") == 0 and re.search(r"\b(in stock|buy now|order now|available now)\b", normalized):
@@ -46,13 +53,19 @@ async def validate(writer, text, brand):
     return None
 
 
+def require_verified_facts(result):
+    require(not (result.get("correction") or {}).get("needs_fact"),
+            "Resolve the missing fact through a revision before approval.")
+
+
 def outbound_copy(job):
     result = job["result"]
     studio = result.get("studio")
     if studio:
         design = studio["versions"][studio["current"]]["design"]
         return "\n".join([design.get(k, "") for k in ("caption", "headline", "detail", "cta")]
-                         + [s["title"] for s in design.get("scenes", [])])
+                         + [s["title"] for s in design.get("scenes", [])]
+                         + [(result.get("concept") or {}).get("narration", result.get("narration", ""))])
     concept = result.get("concept") or {}
     return "\n".join([result["text"], concept.get("headline", ""), concept.get("cta", ""),
                       concept.get("narration", ""), *concept.get("slides", []),
@@ -64,6 +77,7 @@ async def release_checks(db, job, when, instagram=False, revalidate=False):
     data = job["input"]
     result = job["result"]
     require(result and result.get("text"), "No completed draft.")
+    require_verified_facts(result)
     require(not job.get("retain_until") or datetime.fromisoformat(job["retain_until"]) > when,
             "Customer data expired.")
     scope = "design" if result.get("studio") else job["kind"]
@@ -95,7 +109,9 @@ async def release_checks(db, job, when, instagram=False, revalidate=False):
             problem = design_failure(brand, design)
             require(not problem, problem)
         elif brand.get("allowed_formats"):
-            actual = "text" if not media else ("image" if media["mime"] == "image/jpeg" else "reel")
+            actual = (result.get("concept") or {}).get("format")
+            if not actual or actual == "text" and media:
+                actual = "text" if not media else ("image" if media["mime"] == "image/jpeg" else "reel")
             require(actual in brand["allowed_formats"], "Format not permitted by owner policy.")
         if brand.get("required_accent") and media and not result.get("studio"):
             require(False, "Use Studio to verify the locked accent colour.")

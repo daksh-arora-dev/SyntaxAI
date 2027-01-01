@@ -20,10 +20,19 @@ async def generate_insights(db, writer, ctx, result):
     from .knowledge_retrieval import verified
     signals = await verified(db, "insights")
     ctx["topics"] = [row["topic"] for row in signals if row["category"] == "audience"]
+    citations = {key: value for key, value in ctx.items() if key in
+                 ("evidence", "briefing", "measurement", "owner_decision", "topics")}
+    citations.update({row["id"]: row for row in ctx.get("decisions", [])})
+    ctx["source_keys"] = list(citations)
     summary = await writer.ask(
         "Answer the owner question in the brief using only the supplied evidence, cite decision IDs "
         "and time windows where available. State what cannot be established. Recommend actions. "
         "Distinguish leads from sales "
-        "and describe limitations of the sample.", ctx, Analysis,
+        "and describe limitations of the sample. Each finding needs one or more exact source_keys. "
+        "Keep recommendations in actions and use only supplied keys.", ctx, Analysis,
     )
-    result.update(summary.model_dump(), evidence=ctx["evidence"], topics=ctx["topics"])
+    from ..database.supabase_client import require
+    require(all(key in citations for f in summary.findings for key in f.sources),
+            "Unknown evidence reference. Regenerate the analysis.")
+    result.update(summary.model_dump(), summary="\n".join(f.text for f in summary.findings),
+                  evidence=ctx["evidence"], topics=ctx["topics"], citations=citations)

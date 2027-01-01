@@ -6,6 +6,9 @@ from statistics import mean
 from ..database.supabase_client import now, require
 from .continuous_learning import collected
 
+PENDING = {"or": "(and(kind.in.(post,reply),status.in.(review,ready,blocked,escalated,uncertain,failed)),"
+                 "and(kind.eq.review_feedback,status.in.(escalated,failed),retain_until.gt.now))"}
+
 
 def window(start, end):
     end = end or now()
@@ -52,8 +55,34 @@ async def compare_outcomes(db, start, end, **filters):
         prior_buyers = {r["customer_id"] async for r in collected(
             db, "marketing_outcomes", metric="eq.orders", customer_id="not.is.null", value="gt.0",
             observed_at="lt." + start.isoformat(), order="source_id", select="customer_id")}
+    def period(events, buyers=()):
+        return summarize_outcomes([r for r in events if r.get("source") != "instagram"], buyers)
+
+    periods = [period(before), period(current, prior_buyers)]
+    if "decision_id" not in filters:
+        latest = {}
+        for index, boundary in enumerate((start, end)):
+            lower = previous if not index else start
+            change, unknown = Counter(), Counter()
+            async for sample in collected(db, "instagram_changes", order="observed_at,job_id,metric",
+                    observed_at="lt." + boundary.isoformat(), **filters,
+                    **({"and": f"(observed_at.gte.{start.isoformat()})"} if index else {})):
+                name = sample["metric"]
+                latest[sample["job_id"], name] = sample["value"]
+                if datetime.fromisoformat(sample["observed_at"]) >= lower:
+                    if sample["delta"] is None:
+                        unknown[name] += 1
+                    else:
+                        change[name] += sample["delta"]
+            lifetime = Counter()
+            for (_, name), value in latest.items():
+                lifetime[name] += value
+            periods[index].update(instagram_change=dict(change), instagram_lifetime=dict(lifetime),
+                                  missing_baselines=dict(unknown))
+            for key, value in change.items():
+                periods[index]["metrics"][key] = periods[index]["metrics"].get(key, 0) + value
     return dict(start=start.isoformat(), end=end.isoformat(), previous_start=previous.isoformat(),
-                current=summarize_outcomes(current, prior_buyers), previous=summarize_outcomes(before))
+                current=periods[1], previous=periods[0])
 
 
 async def briefing(db, start, end):
@@ -70,8 +99,7 @@ async def briefing(db, start, end):
             label = job.get("classification") or {}
             topics[label.get("topic", "other")].add(job["participant"])
     pending = Counter()
-    async for row in collected(db, "marketing_jobs", kind="in.(post,reply)", order="id",
-                               status="in.(review,ready,blocked,escalated,uncertain,failed)", select="status"):
+    async for row in collected(db, "marketing_jobs", order="id", select="status", **PENDING):
         pending[row["status"]] += 1
     tasks = await db.rows("owner_decisions", status="in.(open,active)", order="due_at.asc.nullslast,id", limit=20)
     urgent = await db.rows("customer_threads", urgent="eq.true", state="neq.resolved", select="id,lead,updated_at",

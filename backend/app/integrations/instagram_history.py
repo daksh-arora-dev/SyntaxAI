@@ -8,13 +8,13 @@ from ..config import settings
 from ..database.supabase_client import require
 from ..media.graphic_composition import clean_image
 from ..security.input_sanitization import redact, suspicious
-from .instagram_publishing import account
+from .instagram_connections import connected
 
 FIELDS = "id,caption,media_type,timestamp,like_count,comments_count,media_url,children{id,media_type,media_url}"
 
 
 async def media_page(db, after=None):
-    identifier, token = account(db.id)
+    identifier, token = await connected(db.id)
     params = {"fields": FIELDS, "limit": 20}
     if after:
         params["after"] = after
@@ -69,6 +69,13 @@ async def import_post(db, external_id, after):
     post = next((p for p in posts if str(p["id"]) == external_id), None)
     require(post, "Choose a post from the current account page.", 404)
     record = describe(post)
+    from .instagram_analytics import media_counts
+    try:
+        identifier, _ = await connected(db.id)
+        record["metrics"].update(await media_counts(db.id, {"account_id": identifier, "delivery_id": external_id}))
+    except HTTPException as exc:
+        if exc.status_code != 502:
+            raise
     require(not suspicious(record["caption"]), "Unsafe caption. Upload reviewed references instead.", 422)
     kind = record.pop("media_type")
     children = post.get("children", {}) if kind == "CAROUSEL_ALBUM" else {}

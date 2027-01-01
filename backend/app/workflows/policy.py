@@ -67,7 +67,7 @@ def faq_answer(job, profile, label):
     if (job["kind"] != "reply" or job.get("version", 1) != 1 or job.get("parent_id")
             or label.get("intent") != "question" or label.get("sentiment") not in ("neutral", "positive")
             or any(label.get(k) for k in ("urgent", "sarcasm", "human_requested", "product_query"))
-            or data.get("manual_text") or data.get("selected_text")):
+            or data.get("manual_text") or data.get("selected_text") or data.get("reprocessed")):
         return None
     for faq in profile.get("policy", {}).get("faq", []):
         if (data["brief"].strip().casefold() == faq["question"].strip().casefold()
@@ -76,7 +76,7 @@ def faq_answer(job, profile, label):
     return None
 
 
-def automatic_permission(db, job, profile):
+async def automatic_permission(db, job, profile):
     from ..integrations.instagram_publishing import accounts
 
     data = job["input"]
@@ -85,4 +85,7 @@ def automatic_permission(db, job, profile):
         return False
     if data["channel"] == "dm" and datetime.fromisoformat(data["received_at"]) + timedelta(hours=24) <= now():
         return False
-    return accounts().get(data["account_id"], (None,))[0] == db.id
+    if accounts().get(data["account_id"], (None,))[0] == db.id:
+        return True
+    return settings.managed_instagram and bool(await db.rows("instagram_connections",
+        account_id="eq." + data["account_id"], expires_at="gt." + now().isoformat(), select="account_id"))
