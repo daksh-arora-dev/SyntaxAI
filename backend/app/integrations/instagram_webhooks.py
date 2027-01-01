@@ -13,12 +13,13 @@ def messages(entry):
         if change.get("field") == "comments":
             value = change["value"]
             yield ("comment", value.get("id"), value.get("from", {}).get("id"),
-                   value.get("text"), None)
+                   value.get("text"), None, value.get("parent_id") or value.get("id"),
+                   (value.get("media") or {}).get("id"))
     for event in entry.get("messaging", []):
         message = event.get("message", {})
         if not message.get("is_echo") and not message.get("is_deleted"):
             yield ("dm", message.get("mid"), event["sender"]["id"], message.get("text"),
-                   event.get("timestamp"))
+                   event.get("timestamp"), event["sender"]["id"], None)
 
 
 async def receive(request: Request):
@@ -29,14 +30,16 @@ async def receive(request: Request):
         if identifier not in mapping:
             continue
         db = Store(mapping[identifier][0])
-        for channel, external, sender, text, timestamp in messages(entry):
+        for channel, external, sender, text, timestamp, root, media in messages(entry):
             if not external or not sender or str(sender) == identifier or not text:
                 continue
             target = str(sender if channel == "dm" else external)
             if not target.isdecimal():
                 continue
             data = {"brief": redact(text[:4000]), "channel": channel, "target": target,
-                    "account_id": identifier}
+                    "account_id": identifier, "thread_root": str(root) if str(root).isdecimal() else target}
+            if media and str(media).isdecimal():
+                data["media_id"] = str(media)
             if channel == "dm":
                 if not timestamp:
                     continue

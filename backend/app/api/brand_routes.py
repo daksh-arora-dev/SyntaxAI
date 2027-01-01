@@ -13,7 +13,9 @@ router = APIRouter(prefix="/businesses/{business_id}", tags=["marketing"])
 @router.get("/brand")
 async def get_brand(db: BusinessStore):
     rows = await db.rows("brand_profiles")
-    return rows[0] if rows else None
+    if not rows:
+        return None
+    return {k: v for k, v in rows[0].items() if k not in ("remembered_styles", "creative_rules")}
 
 
 @router.put("/brand")

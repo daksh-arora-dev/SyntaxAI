@@ -3,10 +3,9 @@ from .performance_analysis import report
 
 
 def topics(texts):
-    from sklearn.feature_extraction.text import TfidfVectorizer
-
     if len(texts) < 2:
         return []
+    from sklearn.feature_extraction.text import TfidfVectorizer
     vectorizer = TfidfVectorizer(stop_words="english", min_df=2, ngram_range=(1, 2))
     try:
         scores = vectorizer.fit_transform(texts).sum(axis=0).A1

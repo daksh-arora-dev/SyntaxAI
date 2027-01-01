@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 from ..database.database_operations import Store
 from ..database.supabase_client import now, service_request
+from ..workflows.campaign_planning import campaign_draft
 from .failure_recovery import failure
 from .system_monitoring import log
 
@@ -12,17 +13,19 @@ async def queue_due(campaign):
     db = Store(campaign["business_id"])
     data, result = campaign["input"], campaign["result"]
     deadline = now() + timedelta(hours=data.get("lead_hours", 24))
+    slots = await db.rows("campaign_slots", campaign_id="eq." + campaign["id"])
+    calendar = {s["position"]: s for s in slots}
     complete = True
-    for index, (at, post) in enumerate(zip(result["suggested_times"], result["posts"], strict=True)):
-        if datetime.fromisoformat(at) > deadline:
+    for index, at in enumerate(result["suggested_times"]):
+        slot = calendar.get(index)
+        if slot:
+            at = slot["scheduled_at"]
+        if datetime.fromisoformat(at) <= now():
+            continue
+        if (slot and slot["paused"]) or datetime.fromisoformat(at) > deadline:
             complete = False
             continue
-        key = f"campaign:{campaign['id']}:{index}"
-        if await db.rows("marketing_jobs", request_key="eq." + key, select="id"):
-            continue
-        await db.enqueue("post", dict(brief=data["brief"], planned_post=post, studio_schedule=at,
-                                      campaign_id=campaign["id"], asset_id=data.get("asset_id"),
-                                      style=data.get("style")), key)
+        await campaign_draft(db, campaign, index, slot=slot, automatic=True)
     if complete:
         await db.transition(campaign, "ready", result={**result, "drafts_queued": True})
 

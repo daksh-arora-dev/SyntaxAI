@@ -1,5 +1,6 @@
 """Route one queued request. Only the delivery worker can publish."""
 from ..ai.groq_inference import Writer
+from ..intelligence.creative_context import live_profile
 from ..intelligence.customer_insights import generate_insights
 from ..intelligence.performance_analysis import report
 from ..schemas import Copy
@@ -8,16 +9,19 @@ from .campaign_planning import plan_campaign
 from .content_generation import process_media, write_draft
 from .content_validation import validate
 from .context_builder import context
-from .customer_engagement import add_reply_history, screen_message
+from .customer_engagement import reply_options, screen_message
 from .rejection_analysis import analyze_rejection
 
 
 async def run_job(db, job):
     kind, data = job["kind"], job["input"]
+    if kind == "rebalance":
+        from .campaign_planning import rebalance_calendar
+        return {"status": "ready", "result": await rebalance_calendar(db, data["campaign_id"])}
     if kind in ("image", "video", "index"):
         return {"status": "ready", "result": await process_media(db, kind, data)}
 
-    if kind == "post" and data.get("studio_schedule"):
+    if kind == "post" and data.get("studio_schedule") and not job.get("parent_id"):
         from .design_generation import scheduled_design
         return await scheduled_design(db, job)
 
@@ -29,23 +33,32 @@ async def run_job(db, job):
     if kind == "brand":
         return await suggest_brand(db, writer, data, result)
 
-    profile = await db.profile()
-    brand = profile["data"]
+    profile = None
 
     def finish(status, reason=None):
-        return dict(status=status, result=result, reason=reason, profile_revision=profile["revision"])
+        return dict(status=status, result=result, reason=reason, profile_revision=profile["revision"] if profile else None)
 
     prompt = data["brief"]
     manual = data.get("manual_text")
     if kind == "reply" and not manual:
-        decision = await screen_message(prompt, result, finish)
+        decision, conversation = await screen_message(db, job, result, finish)
         if decision:
             return decision
-
-    if manual:
-        draft = Copy(text=manual)
+    profile = await live_profile(db, data, thread_id=job.get("thread_id"))
+    brand = profile["data"]
+    result["expires_at"] = brand.get("valid_until")
+    if manual or data.get("selected_text"):
+        draft = Copy(text=manual or data["selected_text"])
     elif data.get("planned_post") and not job["parent_id"]:
-        draft = Copy.model_validate(data["planned_post"])
+        from ..schemas import Concept
+        concept = data["planned_post"]
+        if brand["creative_direction"]["recent_edits"]:
+            concept = (await writer.ask(
+                "Apply the latest creative edits to this planned post. Keep unaffected fields, "
+                "format and slide order. Respect all locked rules.",
+                {"brand": brand, "planned_post": concept}, Concept)).model_dump()
+        draft = Copy.model_validate(concept)
+        result["concept"] = concept
     else:
         ctx = await context(db, brand, prompt, data.get("asset_id"))
         ctx.update(brief=prompt, style=data.get("style"))
@@ -55,19 +68,28 @@ async def run_job(db, job):
         if kind != "reply":
             ctx["inferred_preferences"] = (await report(db))["preferences"]
         if kind == "campaign":
-            await plan_campaign(writer, data, ctx, result)
+            await plan_campaign(db, writer, data, ctx, result)
             return finish("ready")
 
-        if kind == "reply":
-            await add_reply_history(db, data, ctx, result)
         if job["parent_id"]:
             await analyze_rejection(db, writer, job, ctx)
+        if kind == "reply":
+            ctx.update(conversation)
+            options = await reply_options(writer, ctx, brand)
+            if not options:
+                return finish("blocked", "No safe response. Write a reply for validation.")
+            result.update(text=options[0], options=options)
+            return finish("review")
         draft = await write_draft(writer, kind, ctx)
 
     result.update(draft.model_dump())
     if kind == "reply" and len(draft.text) > 1000:
         return finish("blocked", "Shorten the reply.")
-    problem = await validate(writer, draft.text, brand)
+    concept = result.get("concept") or {}
+    copy = "\n".join([draft.text, concept.get("headline", ""), concept.get("cta", ""),
+                      concept.get("narration", ""), *concept.get("slides", []),
+                      *[s["title"] for s in concept.get("scenes", [])]])
+    problem = await validate(writer, copy, brand)
     if problem:
         return finish("escalated" if job["version"] >= 4 else "blocked", problem)
     return finish("review")

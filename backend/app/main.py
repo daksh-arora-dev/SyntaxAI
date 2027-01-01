@@ -11,6 +11,8 @@ from .api import (
     dashboard_routes,
     memory_routes,
     studio_routes,
+    session_routes,
+    inbox_routes,
 )
 from .config import settings
 
@@ -29,6 +31,8 @@ app.include_router(memory_routes.router)
 app.include_router(studio_routes.router)
 app.include_router(dashboard_routes.router)
 app.include_router(customer_routes.router)
+app.include_router(inbox_routes.router)
+app.include_router(session_routes.router)
 
 
 class Health(BaseModel):

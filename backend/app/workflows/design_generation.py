@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from ..ai.groq_inference import Writer
 from ..config import settings
 from ..database.supabase_client import require, service_request
+from ..intelligence.creative_context import live_profile
 from ..media.graphic_composition import clean_image
 
 Color = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
@@ -149,18 +150,38 @@ async def generate(db, profile, design, assets, refs, instruction, history, post
 
 
 async def scheduled_design(db, job):
-    profile = await db.profile()
+    from datetime import datetime
+    from .content_validation import validate
+
     data = job["input"]
+    at = data["studio_schedule"]
+    if data.get("slot_id"):
+        slot = await db.one("campaign_slots", data["slot_id"])
+        require(not slot["paused"], "Slot paused. Resume before retrying.")
+        at = slot["scheduled_at"]
+    profile = await live_profile(db, data, at=datetime.fromisoformat(at))
+    brand = profile["data"]
     draft = data["planned_post"]
-    design = Design(caption=draft["text"], logo=profile["data"].get("logo_id"))
+    kind = draft.get("format", "image")
+    design = Design(kind=kind, caption=draft["text"], logo=brand.get("logo_id"),
+                    headline=draft.get("headline", ""), cta=draft.get("cta", ""))
     refs = [data["asset_id"]] if data.get("asset_id") else []
+    refs.extend(brand["creative_direction"]["references"])
+    refs.extend(p["asset_id"] for p in brand["products"] if p.get("asset_id") and data.get("product_ids"))
+    refs = list(dict.fromkeys(refs))[:8]
     assets = await load_assets(db, [*refs, design.logo])
     async for event in generate(db, profile, design.model_dump(mode="json"), assets, refs,
-                                "Create the planned post with artwork. Keep its caption.", [], data):
+                                "Create the planned post with artwork. Follow the latest edits and verified facts. "
+                                "Keep the caption unless changes are necessary.", [], data):
         if "version" in event:
             version = event["version"]
             version.update(parent=-1, label="Campaign draft")
-            version["design"]["caption"] = draft["text"]
-            return dict(status="ready", scheduled_at=data["studio_schedule"],
+            output = version["design"]
+            output.setdefault("caption", draft["text"])
+            copy = "\n".join([output.get(k, "") for k in ("caption", "headline", "detail", "cta")]
+                             + [scene["title"] for scene in output.get("scenes", [])])
+            problem = await validate(Writer(version.setdefault("records", [])), copy, brand)
+            return dict(status="blocked" if problem else "ready", reason=problem, scheduled_at=at,
                         profile_revision=profile["revision"], result={
-                            **draft, "studio": {"current": 0, "versions": [version]}})
+                            **draft, "text": output["caption"], "expires_at": brand.get("valid_until"),
+                            "studio": {"current": 0, "versions": [version]}})

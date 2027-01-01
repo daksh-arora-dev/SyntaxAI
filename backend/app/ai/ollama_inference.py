@@ -11,6 +11,11 @@ class Classification(BaseModel):
     intent: Literal["question", "conversation", "lead", "complaint", "spam", "sensitive"]
     sentiment: Literal["positive", "negative", "neutral"]
     urgent: bool
+    language: str = "unknown"
+    emotion: str = "unknown"
+    sarcasm: bool = False
+    human_requested: bool = False
+    product_query: bool = False
 
 
 async def local(path, body):

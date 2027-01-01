@@ -25,6 +25,7 @@ def owner():
         "banned_phrases": ["prohibited"], "paused": False,
     }})
     db.one = AsyncMock()
+    db.rows = AsyncMock(return_value=[])
     db.insert = AsyncMock(side_effect=lambda _, row: dict(row, id=uid(), updated_at=now().isoformat()))
     db.transition = AsyncMock(side_effect=lambda job, **changes: dict(job, **changes))
     return db
@@ -101,13 +102,15 @@ def test_scheduled_post_is_a_review_draft():
     async def generate(*args):
         yield {"version": {"design": {"headline": "Launch"}}}
 
-    with patch("app.workflows.design_generation.generate", generate):
+    with patch("app.workflows.design_generation.generate", generate), patch(
+        "app.workflows.content_validation.validate", AsyncMock(return_value=None)
+    ):
         result = asyncio.run(scheduled_design(owner(), {"input": data}))
     assert result["scheduled_at"] == data["studio_schedule"]
     assert result["status"] == "ready"
     assert result["result"]["studio"]["versions"][0]["design"]["caption"] == "First"
 
-    with patch.object(Store, "rows", AsyncMock(return_value=[{"id": uid()}])), patch.object(
+    with patch.object(Store, "rows", AsyncMock(side_effect=[[], [{"id": uid()}]])), patch.object(
         Store, "enqueue", AsyncMock()
     ) as second:
         asyncio.run(queue_due(campaign))

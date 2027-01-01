@@ -3,6 +3,7 @@ from uuid import UUID
 from fastapi import APIRouter
 
 from ..database.supabase_client import now, require, rpc
+from ..intelligence.creative_context import check_release
 from ..schemas import Approval, Revision
 from ..security.access_control import BusinessStore
 from ..workflows.content_validation import rule_failure
@@ -18,7 +19,12 @@ async def revise(job_id: UUID, body: Revision, db: BusinessStore):
     require(body.manual_text or (job["version"] < 4 and job["status"] != "escalated"),
             "Owner-written text required.")
     data = {**job["input"], "feedback": body.feedback, "manual_text": body.manual_text}
+    data.pop("selected_text", None)
     data.setdefault("root", str(job_id))
+    if job["kind"] == "reply":
+        thread = await db.one("customer_threads", job["thread_id"])
+        require(thread["state"] != "resolved", "Reopen the conversation first.")
+        require(thread["state"] == "open" or body.manual_text, "Owner response required.")
     if body.asset_id:
         require(job["kind"] == "post", "Reply attachments are unsupported.", 422)
         asset = await db.one("marketing_assets", body.asset_id, select="mime")
@@ -38,6 +44,14 @@ async def approve(job_id: UUID, body: Approval, db: BusinessStore):
     brand = profile["data"]
     require(profile["revision"] == job["profile_revision"], "Revalidate after brand changes.")
     when = body.scheduled_at or now()
+    if job["input"].get("slot_id"):
+        from datetime import datetime
+        slot = await db.one("campaign_slots", job["input"]["slot_id"])
+        planned = datetime.fromisoformat(slot["scheduled_at"])
+        require(planned > now() and (not body.scheduled_at or when == planned),
+                "Move the campaign slot before approving.")
+        when = planned
+    await check_release(db, job, max(when, now()))
     require(not brand["paused"], "Publishing paused.")
     problem = rule_failure(job["result"]["text"], brand, max(when, now()))
     require(not problem, problem)
@@ -61,6 +75,7 @@ async def export_draft(job_id: UUID, db: BusinessStore):
             "Scheduled for automatic delivery.")
     profile = await db.profile()
     require(profile["revision"] == job["profile_revision"], "Business details changed.")
+    await check_release(db, job, now())
     problem = rule_failure(job["result"]["text"], profile["data"])
     require(not problem, problem)
     asset_id = job["input"].get("asset_id")

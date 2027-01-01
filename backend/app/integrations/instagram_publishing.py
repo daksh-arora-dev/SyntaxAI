@@ -9,6 +9,7 @@ from fastapi import HTTPException
 
 from ..config import settings
 from ..database.supabase_client import now, require
+from ..intelligence.creative_context import check_release
 from ..workflows.content_validation import rule_failure
 
 
@@ -82,6 +83,7 @@ async def publish(db, job):
         owners = await db.rows("business_members", user_id="eq." + job["approved_by"],
                                role="eq.owner", select="user_id")
         require(owners, "Approval permission changed.")
+        await check_release(db, job, now())
         result = await client.post(path, json=body)
         result.raise_for_status()
         return result.json()["message_id" if path.endswith("/messages") else "id"]

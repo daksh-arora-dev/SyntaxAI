@@ -11,7 +11,7 @@ def summarize(jobs, outcomes):
     for job in jobs:
         counts[job["status"]] += 1
         tokens += sum(c["tokens"] for c in (job.get("result") or {}).get("calls", []))
-        tag = job["input"].get("style", "").casefold()
+        tag = (job["input"].get("style") or "").casefold()
         root = job["input"].get("root", job["id"])
         if not tag or root in observed:
             continue

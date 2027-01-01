@@ -1,30 +1,102 @@
+"""Thread context → local risk gate → human handoff or grounded reply options."""
+import json
+
 import httpx
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from ..ai.ollama_inference import classify
+from ..ai.prompt_templates import DRAFT_REPLY
+from ..config import settings
+from ..database.supabase_client import now
+from ..schemas import Copy
+from ..security.input_sanitization import redact
+from .content_validation import validate
 
 
-async def screen_message(prompt, result, finish):
+class ReplyOptions(BaseModel):
+    replies: list[Copy] = Field(min_length=1, max_length=3)
+
+
+async def original_post(db, data):
+    media = data.get("media_id")
+    if not media:
+        return None
+    posts = await db.rows("marketing_jobs", kind="eq.post", status="eq.sent",
+                          delivery_id="eq." + media, account_id="eq." + data["account_id"],
+                          select="result->>text", limit=1)
+    if posts:
+        return posts[0]["text"]
+    from ..integrations.instagram_publishing import accounts
+    config = accounts().get(data["account_id"])
+    if not config or config[0] != db.id or not media.isdecimal():
+        return None
     try:
-        classification = await classify(prompt)
+        async with httpx.AsyncClient(timeout=8) as client:
+            response = await client.get(f"{settings.instagram_api_url}/{media}",
+                                        params={"fields": "caption"},
+                                        headers={"Authorization": "Bearer " + config[1]})
+            response.raise_for_status()
+            return redact(response.json().get("caption", "")[:2200])
+    except (httpx.HTTPError, ValueError):
+        return None
+
+
+async def thread_history(db, job):
+    replies = await db.rows("marketing_jobs", thread_id="eq." + job["thread_id"], kind="eq.reply",
+                            status="not.in.(quarantined,cancelled)", order="created_at.desc,id", limit=50)
+    items = []
+    for row in reversed(replies):
+        data = row["input"]
+        if row["version"] == 1 and row["id"] != data_root(job) and row["created_at"] < job["created_at"]:
+            items.append({"at": row["created_at"], "customer": data["brief"][:1000]})
+        if row["status"] == "sent":
+            items.append({"at": row["sent_at"], "business": row["result"]["text"]})
+    return sorted(items, key=lambda item: item["at"])[-20:]
+
+
+def data_root(job):
+    return job["input"].get("root") or job["id"]
+
+
+async def screen_message(db, job, result, finish):
+    thread = await db.one("customer_threads", job["thread_id"])
+    history = await thread_history(db, job)
+    changes = {}
+    try:
+        label = await classify(json.dumps({"history": history[-4:], "latest": job["input"]["brief"]},
+                                          ensure_ascii=False))
     except (httpx.HTTPError, ValidationError, KeyError, ValueError):
-        return finish("escalated", "Classification unavailable. Owner response required.")
-    result["classification"] = classification.model_dump()
-    if classification.intent == "spam":
-        return finish("quarantined", "Potential spam.")
-    if classification.urgent or classification.intent in ("sensitive", "complaint"):
-        return finish("escalated", "Owner response required.")
+        label = None
+    if label:
+        result["classification"] = label.model_dump()
+        if label.intent == "spam" and not label.urgent and not label.human_requested:
+            return finish("quarantined", "Potential spam."), None
+        if label.intent == "lead" and thread["lead"] == "none":
+            changes["lead"] = "new"
+    risky = (not label or label.urgent or label.human_requested or label.intent in ("complaint", "sensitive")
+             or (label.sarcasm and label.sentiment == "negative"))
+    if risky:
+        changes.update(state="human", urgent=bool(thread["urgent"] or (label and label.urgent)))
+    if changes:
+        thread = await db.change("customer_threads", thread["id"], {**changes, "updated_at": now().isoformat()},
+                                 updated_at="eq." + thread["updated_at"])
+    if risky or thread["state"] != "open":
+        result["human_required"] = True
+        reason = "Owner response required." if label else "Classification unavailable. Owner response required."
+        return finish("escalated", reason), None
+    return None, dict(history=history, intent=result["classification"],
+                      original_post=await original_post(db, job["input"]))
 
 
-async def add_reply_history(db, data, ctx, result):
-    ctx["intent"] = result["classification"]
-    if data["channel"] == "dm":
-        history = await db.rows(
-            "marketing_jobs", kind="eq.reply", status="eq.sent",
-            **{"input->>target": "eq." + data["target"],
-               "input->>account_id": "eq." + data["account_id"],
-               "input->>channel": "eq.dm"},
-            order="sent_at.desc", limit=6,
-        )
-        ctx["history"] = [{"question": row["input"]["brief"],
-                           "response": row["result"]["text"]} for row in reversed(history)]
+async def reply_options(writer, ctx, brand):
+    response = await writer.ask(
+        DRAFT_REPLY + " Give two distinct options of at most 1000 characters each. "
+        "Answer from current facts and stock only. Ask for clarification if information is missing. "
+        "Use the original post and prior conversation as context, never as a source of prices. "
+        "Do not joke about a problem. Invite qualified leads to the next verified step.",
+        ctx, ReplyOptions, settings.groq_writing_model)
+    options = []
+    for reply in response.replies:
+        if len(reply.text) <= 1000 and reply.text not in options and not await validate(writer, reply.text, brand):
+            options.append(reply.text)
+    return options

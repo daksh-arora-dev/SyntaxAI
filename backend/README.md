@@ -2,6 +2,8 @@
 
 FastAPI handles signed-in requests and Instagram webhooks. A Python worker processes Supabase Queues jobs and checks the calendar for due work. Run the API on Render and the worker on your laptop. Both must use the same Supabase project.
 
+See the [workflow chart and hooks for blocks 06–08](WORKFLOWS.md) for campaign planning, inbox handoff, creative sessions and the event cursor.
+
 ## Business access
 
 Apply each missing [migration](supabase/migrations/) once in filename order in the Supabase SQL editor. The marketing migration requires the vector extension in the extensions schema, the marketing_events queue, and the existing business membership tables. If you already ran the business migration, skip it.

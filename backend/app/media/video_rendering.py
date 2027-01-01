@@ -31,14 +31,16 @@ async def reel(db, data, directory):
     cli = VIDEO / "node_modules/@remotion/cli/remotion-cli.js"
     require(node and cli.exists(), "Install Node and the pnpm workspace on the rendering worker.")
     props = directory / "props.json"
-    params = {"headline": data["brief"], "frames": 150}
+    scenes = data.get("scenes", [])
+    duration = 30 * sum(s["seconds"] for s in scenes)
+    params = {"headline": data["brief"], "frames": duration or 150, "scenes": scenes}
     if data.get("asset_id"):
         picture = await image_bytes(db, data["asset_id"])
         params["background"] = "data:image/jpeg;base64," + base64.b64encode(picture).decode()
     video = directory / "reel.mp4"
     if data["narration"]:
         voice, seconds = await generate_voiceover(data, directory, run)
-        params["frames"] = max(150, int(seconds * 30) + 15)
+        params["frames"] = max(params["frames"], int(seconds * 30) + 15)
     props.write_text(json.dumps(params), encoding="utf-8")
     options = []
     if settings.browser_executable:

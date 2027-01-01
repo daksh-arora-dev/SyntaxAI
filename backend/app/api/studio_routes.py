@@ -13,6 +13,7 @@ from pydantic import AwareDatetime, BaseModel, Field, ValidationError
 
 from ..ai.groq_inference import Writer
 from ..database.supabase_client import now, require
+from ..intelligence.creative_context import check_release, live_profile, session_scope
 from ..media.graphic_composition import clean_image
 from ..security.access_control import BusinessStore
 from ..workflows.content_validation import rule_failure, validate
@@ -56,6 +57,8 @@ async def upload(request: Request, label: str, db: BusinessStore):
 class Edit(BaseModel):
     action: Literal["save", "generate", "approve"]
     post_id: UUID | None = None
+    session_id: UUID | None = None
+    product_ids: list[UUID] | None = Field(default=None, max_length=20)
     updated_at: str | None = None
     parent: int = Field(default=-1, ge=-1)
     design: Design
@@ -79,17 +82,38 @@ async def edit(db, body):
                 "This post is locked. Open a new draft.")
         require(job["updated_at"] == body.updated_at, "Post changed. Reload before editing.")
         data, result = job["input"], job["result"] or {}
+    if body.session_id:
+        data = {**data, "session_id": str(body.session_id)}
+        await session_scope(db, data)
+    if body.product_ids is not None:
+        data = {**data, "product_ids": list(map(str, body.product_ids))}
+        for pid in data["product_ids"]:
+            await db.one("products", pid, select="id")
+    profile = None
+    if body.action in ("generate", "approve"):
+        profile = await live_profile(db, data, at=body.scheduled_at)
+        result["expires_at"] = profile["data"].get("valid_until")
     studio = result.setdefault("studio", {"versions": [], "current": -1})
     versions = studio["versions"]
     require(0 <= body.parent < len(versions) or (not versions and body.parent == -1),
             "Unknown parent version.")
     refs = list(dict.fromkeys(map(str, body.refs)))
+    if profile:
+        refs = list(dict.fromkeys([*refs, *profile["data"]["creative_direction"]["references"]]))[:8]
     assets = await load_assets(db, [design["photo"], *refs, design["logo"], body.render])
     if design["photo"]:
         require(assets[design["photo"]]["mime"].startswith(("image/", "video/")), "Invalid background.")
     if design["logo"]:
         require(assets[design["logo"]]["mime"].startswith("image/"), "Invalid logo.")
     when = body.scheduled_at
+    if data.get("slot_id"):
+        from datetime import datetime
+        slot = await db.one("campaign_slots", data["slot_id"])
+        planned = datetime.fromisoformat(slot["scheduled_at"])
+        if body.action == "approve":
+            require(planned > now() and (not when or when == planned), "Move the calendar slot first.")
+            await check_release(db, job, planned)
+        when = planned
     updates = {"status": "ready", "scheduled_at": when.isoformat() if when else None, "reason": None}
     version = dict(design=design, refs=refs, records=[], label="Saved draft")
     parent = body.parent
@@ -108,7 +132,6 @@ async def edit(db, body):
             if prior.get("instruction"):
                 history.append({"user": prior["instruction"], "assistant": prior["reply"]})
             index = prior["parent"]
-        profile = await db.profile()
         logo = profile["data"].get("logo_id")
         if logo and logo not in assets:
             assets.update(await load_assets(db, [logo]))
@@ -127,7 +150,6 @@ async def edit(db, body):
         media = assets[str(body.render)]
         require(media["mime"] == ("image/jpeg" if design["kind"] == "image" else "video/mp4"),
                 "Wrong media format.")
-        profile = await db.profile()
         brand = profile["data"]
         require(not brand["paused"], "Publishing paused.")
         titles = ([scene["title"] for scene in design["scenes"]]
