@@ -96,6 +96,8 @@ async def live_profile(db, data, *, thread_id=None, at=None, task="post"):
     if current["references"]:
         current["assets"] = await db.rows("marketing_assets", select="id,label,mime",
                                           id="in.(" + ",".join(current["references"]) + ")")
+    if profile.get("direction"):
+        current["onboarding"] = profile["direction"]
     brand["creative_direction"] = current
     return {**profile, "data": brand}
 

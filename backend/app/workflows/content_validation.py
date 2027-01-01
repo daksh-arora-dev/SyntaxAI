@@ -64,6 +64,8 @@ async def release_checks(db, job, when, instagram=False, revalidate=False):
     data = job["input"]
     result = job["result"]
     require(result and result.get("text"), "No completed draft.")
+    require(not job.get("retain_until") or datetime.fromisoformat(job["retain_until"]) > when,
+            "Customer data expired.")
     scope = "design" if result.get("studio") else job["kind"]
     profile = await live_profile(db, data, thread_id=job.get("thread_id"), at=when, task=scope)
     brand = profile["data"]

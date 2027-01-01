@@ -17,6 +17,7 @@ from ..intelligence.creative_context import check_release, live_profile, session
 from ..media.graphic_composition import clean_image
 from ..security.access_control import BusinessStore
 from ..workflows.policy import design_failure
+from ..workflows.monitoring import monitor
 from ..workflows.content_validation import rule_failure, validate
 from ..workflows.design_generation import Design, generate, load_assets
 
@@ -193,8 +194,17 @@ async def studio_edit(body: Edit, db: BusinessStore):
 
     async def stream():
         try:
-            async for event in edit(db, body):
-                yield json.dumps(event) + "\n"
+            if body.action == "save":
+                async for event in edit(db, body):
+                    yield json.dumps(event) + "\n"
+            else:
+                async with monitor(db, "studio") as trace:
+                    async for event in edit(db, body):
+                        if "job" in event:
+                            saved = event["job"]
+                            trace.update(job_id=saved["id"], status=saved["status"],
+                                         profile_revision=saved.get("profile_revision"))
+                        yield json.dumps(event) + "\n"
             return
         except HTTPException as exc:
             message = exc.detail

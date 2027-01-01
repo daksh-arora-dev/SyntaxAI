@@ -9,6 +9,7 @@ from ..schemas import Approval, Rejection, Revision
 from ..security.input_sanitization import redact, suspicious
 from ..security.access_control import BusinessStore
 from ..workflows.content_validation import outbound_copy, release_checks, validate
+from ..workflows.monitoring import monitor
 from .campaign_routes import get_job
 
 router = APIRouter(prefix="/businesses/{business_id}", tags=["marketing"])
@@ -33,7 +34,9 @@ async def recheck(job_id: UUID, db: BusinessStore):
     require(not job.get("correction"), "Submit a revision for the owner's rejection.")
     when = max(now(), datetime.fromisoformat(job["scheduled_at"])) if job.get("scheduled_at") else now()
     profile = await release_checks(db, job, when, revalidate=True)
-    problem = await validate(Writer(), outbound_copy(job), profile["data"])
+    async with monitor(db, "validation", {"id": job["id"]}) as trace:
+        problem = await validate(Writer(), outbound_copy(job), profile["data"])
+        trace.update(status="blocked" if problem else "review", profile_revision=profile["revision"])
     risk = "human" if job["kind"] == "reply" and job["input"].get("manual_text") else "standard"
     return await db.transition(job, "blocked" if problem else "review", reason=problem,
                                risk="blocked" if problem else risk, profile_revision=profile["revision"],

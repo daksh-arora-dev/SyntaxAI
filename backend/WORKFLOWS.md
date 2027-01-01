@@ -1,18 +1,35 @@
-# SyntaxAI backend workflows · blocks 06–16
+# SyntaxAI backend workflows · blocks 01–17
 
-Apply [20270101165000_campaigns_inbox_and_creative_sessions.sql](supabase/migrations/20270101165000_campaigns_inbox_and_creative_sessions.sql) after the four earlier migrations. Then apply [20270101172500_evidence_and_versioned_memory.sql](supabase/migrations/20270101172500_evidence_and_versioned_memory.sql) once. Finally apply [20270101174000_review_policy_delivery_and_outcomes.sql](supabase/migrations/20270101174000_review_policy_delivery_and_outcomes.sql). Restart the API and worker after all pending migrations. Run FastAPI and the existing worker with the same database. Use `uv run --extra analytics python -m app.worker` for planning, with the media and local extras from [backend setup](README.md) when needed. No new API keys are required.
+Apply [20270101165000_campaigns_inbox_and_creative_sessions.sql](supabase/migrations/20270101165000_campaigns_inbox_and_creative_sessions.sql) after the four earlier migrations. Then apply [20270101172500_evidence_and_versioned_memory.sql](supabase/migrations/20270101172500_evidence_and_versioned_memory.sql) once. Next apply [20270101174000_review_policy_delivery_and_outcomes.sql](supabase/migrations/20270101174000_review_policy_delivery_and_outcomes.sql). Then apply [onboarding and ingestion](supabase/migrations/20270101181000_onboarding_ingestion_and_workflow_routing.sql) followed by [monitoring and governance](supabase/migrations/20270101225000_workflow_monitoring_and_governance.sql). Restart the API and worker after all pending migrations. Run FastAPI and the existing worker with the same database. Use `uv run --extra analytics python -m app.worker` for planning, with the media and local extras from [backend setup](README.md) when needed. External source webhooks require their own signing secrets.
 
-All paths below use `/businesses/{business_id}` and a Supabase owner bearer token. The Instagram webhook retains its own signature verification. Request and response examples use zero-based indexes. Use the deployed API's `/docs` for interactive requests.
+Paths below use `/businesses/{business_id}` and a Supabase owner bearer token, except `/webhooks/...` which use signatures. Request and response examples use zero-based indexes. Use the deployed API's `/docs` for interactive requests.
 
 ```mermaid
 flowchart TD
+    START[01 Owner brief, examples and moodboards] --> CHECK
+    IN[Instagram, surveys, store and CRM] --> CHECK{02 Verify identity and input}
+    CHECK -->|Duplicate| ACK[Return original receipt]
+    CHECK -->|Unverified| DENY[Reject]
+    CHECK -->|Unsafe or private hold| J
+    CHECK -->|Accepted| STORE[03 Scoped records, files and retention]
+    STORE --> QUEUE[04 Queue job ID and event origin]
+    QUEUE --> ROUTE{05 Check permissions and route}
+    ROUTE -->|Campaign or draft| A
+    ROUTE -->|Catalog change| STALE[Flag stale drafts]
+    STALE --> U
+    ROUTE -->|Owner question| INSIGHTS
+    ROUTE -->|Survey or review| FEEDBACK[Classify locally]
+    FEEDBACK --> LEARN
+    FEEDBACK -->|Escalation| U
+    ROUTE -->|Measurement| X
+    ROUTE -->|Brand direction| START
     A[06 Owner brief + products + events] --> B[Plan variants and score concepts]
     B --> C[Optimize candidate times]
     C --> D{Calendar slot}
     D -->|Paused| E[Wait for owner]
     E --> D
     D -->|Lead time or owner request| F[Prepare post or artwork]
-    G[07 Signed Instagram webhook] --> H[Deduplicate and link thread]
+    ROUTE -->|Instagram| H[07 Load customer thread]
     H --> I{Local classification}
     I -->|Spam| J[Quarantine]
     I -->|Sensitive, urgent or unavailable| K[Owner takeover]
@@ -96,7 +113,74 @@ flowchart TD
     RANK -->|Verified performance| C
     RANK --> INSIGHTS[Owner insights]
     INSIGHTS -->|Owner decisions and measured outcomes| EXT
+    QUEUE -.-> MON
+    U -.-> MON
+    SEND -.-> MON
+    LEARN -.-> MON
+    MON[17 Traces, usage and owner evaluations] --> LIMIT{Within limits?}
+    LIMIT -->|Yes| ACTIVE[Continue]
+    LIMIT -->|No| PAUSE[Pause affected task and alert owner]
+    PAUSE --> FIX[Investigate and restore settings]
+    FIX -->|Owner resumes| ACTIVE
 ```
+
+## 01 · Data sources and onboarding
+
+1. Open `GET /onboarding` for the profile state, latest selected direction and recent examples. A new brand can go directly to `POST /jobs` with `{"kind":"brand","brief":"Coffee roaster serving students. Explain the beans in plain English."}`. Review the returned suggestion and save the approved profile with `PUT /brand`.
+2. For an existing account, configure `META_ACCOUNTS` and call `GET /onboarding/instagram`. Page with `?after=` using the previous response's `next_cursor`. Pass the chosen `external_id` and the cursor **used to fetch that page** to `POST /onboarding/instagram/import`. The backend fetches the media from the configured account, keeps a private copy with its caption and available engagement counts, and rejects incomplete carousels. Repeating an import returns the saved example.
+3. For other references use `POST /studio/files?label=Packaging` with the raw file and its content type. Link returned IDs in `POST /onboarding/examples` alongside a caption and optional historical metrics. A caption alone also works. Select or exclude examples with `PUT /onboarding/examples/{example_id}?selected=false`. Historical counts stay separate from current outcomes.
+4. Send `{"brief":"Compare a label grid with one large photo","count":2}` to `POST /onboarding/directions`. Poll `GET /jobs/{job_id}` until ready. The worker uses up to 12 selected examples, document excerpts and asset labels. Groq proposes 2–4 directions. Pillow combines colours and up to four reference images into previews. Read each board's `preview_id` with `GET /assets/{asset_id}`. Supply the ready job ID as `previous` with the next brief to refine the set.
+5. Send `{"palette":0,"layout":1,"wording":0}` to `POST /onboarding/directions/{job_id}/select`. The selection applies to the next brand suggestion and creative context. Changing an existing brand's direction rotates its revision, so older approvals require revalidation.
+
+## 02 · Secure ingestion
+
+Owners can submit `POST /intake`. External sources use the same event schemas at `POST /webhooks/sources/{source_id}`. Instagram keeps its separate Meta signature at `POST /webhooks/instagram`. Set `SOURCE_CONNECTIONS` only on the API if connecting a store, survey service or CRM. Map each source UUID to one business, a unique randomly generated secret of at least 32 bytes and an explicit list of allowed event kinds. Replace every example value below.
+
+```json
+{
+  "00000000-0000-4000-8000-000000000001": {
+    "business_id": "00000000-0000-4000-8000-000000000002",
+    "secret": "<replace with a random secret>",
+    "kinds": ["product", "outcome", "review_feedback"]
+  }
+}
+```
+
+Sign the exact UTF-8 request bytes. Use the lowercase canonical source UUID and Unix time in whole seconds. Send that time as `X-Timestamp` and the signature below as `X-Signature`. The sender has five minutes of clock tolerance. On retry, refresh the signature and reuse the event ID.
+
+```python
+import hashlib, hmac, time
+
+timestamp = str(int(time.time()))
+signed = f"{source_id}.{timestamp}.".encode() + raw_body
+signature = "sha256=" + hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
+```
+
+| Event kind | Fields and behavior |
+| --- | --- |
+| `product` | Send `event_id`, `occurred_at`, `product_id`, current `updated_at` from `GET /products` and at least one of `stock`, `price` with existing `currency`, or `valid_until`. A stale write returns 409. |
+| `outcome` | Use the block 14 outcome fields with a unique `source_id` UUID and `observed_at`. Leave `follow_up` false. Attribute orders or resolved cases to a confirmed delivery or earlier decision when available. Use pseudonymous customer UUIDs. |
+| `review_feedback` | Send `event_id`, `occurred_at`, pseudonymous `participant` UUID, `channel` set to `survey` or `review`, `consent` and `text`. Local classification can escalate feedback or quarantine spam. It cannot send a reply. |
+
+Use timezone-aware timestamps. `GET /intake/receipts` lists the latest receipts. Use `?quarantined=true` for intake holds. `GET /intake/receipts/{receipt_id}` links the original receipt to the latest job state. The database commits the checked input, receipt and queue entry together. Duplicate source and event IDs return the original receipt. Rejected signatures and malformed payloads fail before storage.
+
+## 03 · Data isolation and retention
+
+Owner and member access starts with Supabase Auth and business membership. Service-only tables use RLS and explicit grants. File reads check the business and asset path. Memory retrieval filters scope and expiry before ranking. Corrections and deletion are described in blocks 11 and 16.
+
+Read or replace settings using `GET /intake/privacy` and `PUT /intake/privacy`. Defaults allow messages and comments, allow learning from public comments, exclude DMs from learning, retain private input for up to 30 days and accept 15 messages per sender per minute. These defaults apply to new events. Explicitly consented surveys can contribute to learning. The shorter brand or intake retention period wins. The worker clears expired private payloads hourly and retains the receipt for duplicate detection.
+
+Use `PUT /intake/permissions/{participant}` with `{"contact":false,"learning":false}` to withdraw contact permission, cancel pending work and clear matching messages. An in-flight send is checked immediately before dispatch and cleared on a later maintenance pass. A request already sent to Meta cannot be recalled. Setting only learning to false excludes prior matching jobs from the next learning pass.
+
+## 04 · Event queue and workflow triggers
+
+Read `GET /jobs/{job_id}` for the event type, source, timestamp, tenant, attempts and status. The queue holds the job UUID. Workers reload the business record on claim. Customer intake, catalog writes, owner requests, scheduled drafts and performance measurements have distinct origins. A retried job keeps its ID. An owner revision creates a child job.
+
+## 05 · Central orchestrator
+
+Follow `app/api/ingestion_routes.py` → `app/database/event_queue.py` or the migration's `accept_input` → `app/workers/background_worker.py` → `app/workflows/orchestrator.py`. The worker checks the task, tenant and recorded owner access. `event_routing.py` handles local feedback, catalog changes and metrics. Catalog changes flag affected stale drafts for review. Instagram refreshes compare cumulative snapshots without adding them together. Only the delivery worker can publish.
+
+For generation, `creative_context.py` and `context_builder.py` combine fresh products, policy, relevant memory and session choices. Customer text remains separate from the trusted task. Each workflow selects its own tools in Python.
 
 ## 06 · Marketing and scheduling
 
@@ -314,6 +398,38 @@ Example owner note for `POST /memory` follows. Add a JPEG ID from `GET /assets` 
 With `ENABLE_RETRIEVAL=true`, the worker indexes text with EmbeddingGemma and JPEGs with SigLIP. Postgres compares each vector only within its own modality. Scoped text search works without the embedding service. The ranker combines similarity, recency, confidence and task relevance. Studio can pass up to two positive recalled image examples to artwork generation, subject to the existing image input limit. Counterexamples inform text reasoning and are excluded from recalled artwork inputs. Expired records stop appearing in retrieval immediately. The hourly retention pass archives expired memories and removes old external observations.
 
 Read the code in execution order from `app/workers/learning_worker.py` through `app/intelligence/continuous_learning.py`, `evidence_checks.py`, the migration's `save_learning` function, `memory_management.py` and `knowledge_retrieval.py`. The API entry points are `app/api/learning_routes.py` and `app/api/memory_routes.py`.
+
+## 17 · Evaluation, monitoring and governance
+
+- `GET /monitoring?days=30` reports run time, queue delay, failures, approved posts, resolved cases and quality for a 1–365 day window. Current storage, outstanding sends, overdue approved posts, retired patterns, retention backlog and active controls describe the current business. Repeated platform IDs need investigation to confirm duplicate sends. For delivery history use block 13.
+- `GET /monitoring/runs` accepts `job_id`, `task` and `offset`. Runs link worker attempts, Studio generations and approvals, learning passes and dispatch results to their workflow and control versions. Recorded calls include model IDs, available token counts and system instruction hashes. Traces exclude the brief, reply and credentials. API logs include the route template, business ID, duration and response status. Investigate unauthorized requests in server logs and suspicious input in the intake receipts.
+- `POST /monitoring/reviews` accepts one assessment per run. Send `run_id` and any applicable fields from `brand_fit`, `facts_correct`, `reply_correct`, `expected_intent` and `should_escalate`. All supplied checks must pass. The server compares owner labels with the original intent and escalation state. Escalation recall counts caught cases among examples that needed escalation. Missing assessments remain unknown. Read `GET /monitoring/reviews` for the evaluation history.
+- `GET /monitoring/controls/{task}` returns the current revision and history. A new workflow starts at revision 0 with no limits. Supported tasks are `brand`, `directions`, `campaign`, `post`, `reply`, `insights`, `image`, `video`, `index`, `rebalance`, `catalog_change`, `performance`, `review_feedback`, `studio`, `validation` (manual rechecks), `delivery` and `learning`.
+
+For example, send this to `PUT /monitoring/controls/{task}` with `task` set to `reply` after checking the current revision. The example thresholds are optional.
+
+```json
+{
+  "revision": 0,
+  "paused": false,
+  "reason": "Check the first ten owner-rated replies",
+  "limits": {
+    "max_failures": 3,
+    "max_tokens": 100000,
+    "min_reviews": 10,
+    "min_pass_rate": 0.9,
+    "stop_on_missed_escalation": true
+  }
+}
+```
+
+Limits are evaluated after each run or assessment over the last 24 hours since the latest control change. A breach appends a paused revision for that business and task. Read `GET /monitoring/alerts` or poll `GET /events` for `workflow_controls` changes. Alerts are available through the API. No email or push notification is sent. An in-progress inference can finish. Paused generation jobs that were already queued move to failed and can be retried explicitly. Paused deliveries wait for resume and recheck permissions.
+
+To resume after investigation, send the current revision, `paused` set to false and a reason. Omit `limits` to retain them, supply a complete replacement, or use `restore_revision` to copy earlier limits into a new revision. This restores controls only. Application code and model changes use the normal deployment process.
+
+Costs are estimates from recorded tokens and generated images. Set both `inr_per_million_tokens` and `inr_per_image` before setting `max_inr`. Set zero only for known free usage. Unpriced usage makes the total and unit costs unknown. Unit costs divide the business-wide estimated spend by approved posts or resolved cases. Storage and hosting bills are excluded. Pre-migration files can have unknown size.
+
+Run `uv run --extra analytics pytest tests` from the backend for regression checks. The intake and monitoring tests use isolated provider responses and never send Instagram messages.
 
 ## Future integration hooks
 

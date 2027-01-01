@@ -72,7 +72,7 @@ def test_turn_preserves_input_and_multiple_branches():
 def test_approval_checks_overlay_and_is_manual_by_default():
     db = owner()
     media = uid()
-    db.one.return_value = {"id": media, "mime": "image/jpeg"}
+    db.one.return_value = {"id": media, "mime": "image/jpeg", "path": f"{db.id}/{media}.jpg"}
     design = Design(headline="Prohibited", caption="Caption")
     with pytest.raises(HTTPException, match="prohibited"):
         asyncio.run(submit(db, action="approve", design=design, render=media))
@@ -110,7 +110,7 @@ def test_scheduled_post_is_a_review_draft():
     assert result["status"] == "ready"
     assert result["result"]["studio"]["versions"][0]["design"]["caption"] == "First"
 
-    with patch.object(Store, "rows", AsyncMock(side_effect=[[], [{"id": uid()}]])), patch.object(
+    with patch.object(Store, "rows", AsyncMock(side_effect=[[], [], [], [{"id": uid()}]])), patch.object(
         Store, "enqueue", AsyncMock()
     ) as second:
         asyncio.run(queue_due(campaign))

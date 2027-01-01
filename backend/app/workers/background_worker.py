@@ -9,6 +9,7 @@ from ..config import settings
 from ..database.database_operations import Store
 from ..database.supabase_client import rpc
 from ..workflows.orchestrator import run_job
+from ..workflows.monitoring import monitor
 from .failure_recovery import failure
 from .generation_scheduler import schedule_drafts
 from .learning_worker import learn
@@ -21,23 +22,34 @@ async def process(message):
     db = Store(job["business_id"])
     log.info("start business=%s job=%s task=%s", db.id, job["id"], job["kind"])
     try:
-        result = await asyncio.wait_for(run_job(db, job), timeout=780)
-    except Exception as exc:
-        transient = isinstance(exc, (httpx.TransportError, TimeoutError))
-        if isinstance(exc, httpx.HTTPStatusError):
-            transient = exc.response.status_code in (429, 500, 502, 503, 504)
-        if transient and job["attempts"] < 3:
-            log.warning("retry after queue lease job=%s error=%s", job["id"], failure(exc))
-            return
-        result = {"status": "failed", "reason": failure(exc)}
-    try:
-        await db.transition(job, **result)
+        async with monitor(db, job["kind"], job) as trace:
+            try:
+                result = await asyncio.wait_for(run_job(db, job), timeout=780)
+            except Exception as exc:
+                transient = isinstance(exc, (httpx.TransportError, TimeoutError))
+                if isinstance(exc, httpx.HTTPStatusError):
+                    transient = exc.response.status_code in (429, 500, 502, 503, 504)
+                if transient and job["attempts"] < 3:
+                    trace["status"] = "retry"
+                    log.warning("retry after queue lease job=%s error=%s", job["id"], failure(exc))
+                    return
+                result = {"status": "failed", "reason": failure(exc)}
+            try:
+                await db.transition(job, **result)
+            except HTTPException as exc:
+                if result.get("approval_mode") != "faq" or exc.status_code != 409:
+                    raise
+                result = dict(status="review", risk="low", result=result["result"],
+                              profile_revision=result["profile_revision"], reason="Owner review required.")
+                await db.transition(job, **result)
+            classification = (result.get("result") or {}).get("classification") or {}
+            trace.update(status=result["status"], profile_revision=result.get("profile_revision"),
+                         intent=classification.get("intent"))
     except HTTPException as exc:
-        if result.get("approval_mode") != "faq" or exc.status_code != 409:
+        if exc.status_code != 423:
             raise
-        # A policy, handoff or rolling quota changed while the worker was checking the answer.
-        await db.transition(job, "review", risk="low", result=result["result"],
-                            profile_revision=result["profile_revision"], reason="Owner review required.")
+        result = {"status": "failed", "reason": failure(exc)}
+        await db.transition(job, **result)
     await rpc("ack_marketing", message_id=message["message_id"])
     log.info("finish job=%s status=%s", job["id"], result["status"])
 

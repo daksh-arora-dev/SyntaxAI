@@ -5,6 +5,7 @@ from datetime import timedelta
 from ..database.database_operations import Store
 from ..database.supabase_client import now, service_request
 from ..intelligence.continuous_learning import evaluate
+from ..workflows.monitoring import monitor
 from .failure_recovery import failure
 from .system_monitoring import log
 
@@ -21,7 +22,8 @@ async def refresh_due():
             await db.change("learning_state", state["id"],
                             {"next_run": (now() + timedelta(minutes=5)).isoformat()},
                             token="eq." + state["token"], next_run="eq." + state["next_run"])
-            await evaluate(db, state["token"])
+            async with monitor(db, "learning") as trace:
+                trace["status"] = "ready" if await evaluate(db, state["token"]) else "superseded"
         except Exception as exc:
             log.warning("learning business=%s error=%s", db.id, failure(exc))
 

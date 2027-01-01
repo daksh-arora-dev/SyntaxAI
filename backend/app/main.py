@@ -1,9 +1,16 @@
-from fastapi import FastAPI
+import logging
+from time import monotonic
+from uuid import UUID
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from .api import (
     approval_routes,
+    ingestion_routes,
+    monitoring_routes,
+    onboarding_routes,
     brand_routes,
     business_routes,
     campaign_routes,
@@ -27,6 +34,10 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
 )
 app.include_router(business_routes.router)
+app.include_router(onboarding_routes.router)
+app.include_router(monitoring_routes.router)
+app.include_router(ingestion_routes.router)
+app.include_router(ingestion_routes.hooks)
 app.include_router(brand_routes.router)
 app.include_router(campaign_routes.router)
 app.include_router(approval_routes.router)
@@ -39,6 +50,27 @@ app.include_router(policy_routes.router)
 app.include_router(customer_routes.router)
 app.include_router(inbox_routes.router)
 app.include_router(session_routes.router)
+
+
+@app.middleware("http")
+async def api_audit(request: Request, call_next):
+    start = monotonic()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    finally:
+        route = getattr(request.scope.get("route"), "path", "unknown")
+        business = request.scope.get("path_params", {}).get("business_id")
+        try:
+            business = UUID(str(business)) if business else None
+        except ValueError:
+            business = None
+        logging.getLogger("uvicorn.error").log(
+            logging.WARNING if status >= 400 else logging.INFO,
+            "api method=%s route=%s business=%s status=%s ms=%s", request.method, route,
+            business, status, int((monotonic() - start) * 1000))
 
 
 class Health(BaseModel):

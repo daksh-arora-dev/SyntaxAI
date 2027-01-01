@@ -2,7 +2,7 @@
 
 FastAPI handles signed-in requests and Instagram webhooks. A Python worker processes Supabase Queues jobs and checks the calendar for due work. Run the API on Render and the worker on your laptop. Both must use the same Supabase project.
 
-See the [workflow chart and hooks for blocks 06–16](WORKFLOWS.md) for campaign planning, customer conversations, creative sessions, owner controls, delivery recovery, outcome tracking and learning.
+See the [workflow chart and hooks for blocks 01–17](WORKFLOWS.md) for onboarding, signed ingestion, scheduling, conversations, delivery, learning and monitoring.
 
 ## Business access
 
@@ -36,6 +36,9 @@ For a local API, set the publishable key too. Run `pnpm dev:api` at the reposito
 
 | Feature | Additional setup |
 | --- | --- |
+| New business | Use `/onboarding` to select historical examples and generate moodboards, then save the approved brand. |
+| Store, survey or CRM | Optional `SOURCE_CONNECTIONS` on the API. See the signing example in block 02. |
+| Monitoring | Review `/monitoring` and set optional limits per task. Block 17 documents alerts, rates and resuming paused work. |
 | Delivery checks | JPEGs use Pillow. Install ffprobe next to FFmpeg on the publishing worker for MP4 verification. |
 | Automatic FAQ replies | Keep `ENABLE_AUTO_REPLIES=false` for the hackathon. Only an exact saved FAQ with owner opt-in can qualify. See block 12. |
 | Customer classification | Start Ollama and pull `qwen3.5:2b`. Unavailable classification sends replies to owner review. |

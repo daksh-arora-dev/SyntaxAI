@@ -109,6 +109,8 @@ async def campaign_draft(db, campaign, index, asset_id=None, slot=None, automati
                  expires_at=result.get("expires_at"))
     if slot:
         draft.update(slot_id=slot["id"])
+    if automatic:
+        draft["scheduled_trigger"] = True
     if automatic and post.get("format") not in ("text", "carousel"):
         draft["studio_schedule"] = slot["scheduled_at"] if slot else result["suggested_times"][index]
     return await db.enqueue("post", draft, key)

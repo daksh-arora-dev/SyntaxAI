@@ -1,5 +1,6 @@
 """Thread context → local risk gate → human handoff or grounded reply options."""
 import json
+from datetime import datetime
 
 import httpx
 from pydantic import BaseModel, Field, ValidationError
@@ -47,6 +48,8 @@ async def thread_history(db, job):
     items = []
     for row in reversed(replies):
         data = row["input"]
+        if data.get("expired") or (row.get("retain_until") and datetime.fromisoformat(row["retain_until"]) <= now()):
+            continue
         if row["version"] == 1 and row["id"] != data_root(job) and row["created_at"] < job["created_at"]:
             items.append({"at": row["created_at"], "customer": data["brief"][:1000]})
         if row["status"] == "sent":

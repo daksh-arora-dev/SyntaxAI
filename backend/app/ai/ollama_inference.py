@@ -4,6 +4,7 @@ import httpx
 from pydantic import BaseModel
 
 from ..config import settings
+from ..workflows.monitoring import record_call
 from .prompt_templates import CLASSIFY_MESSAGE
 
 
@@ -30,7 +31,10 @@ async def local(path, body):
         response = await client.post(settings.ollama_url.rstrip("/") + path,
                                      json=body, headers=headers)
         response.raise_for_status()
-        return response.json()
+        result = response.json()
+        record_call(body["model"], CLASSIFY_MESSAGE if path == "/api/chat" else None,
+                    result.get("prompt_eval_count", 0) + result.get("eval_count", 0))
+        return result
 
 
 async def classify(text):

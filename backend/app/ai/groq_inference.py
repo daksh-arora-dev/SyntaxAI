@@ -3,6 +3,7 @@ import json
 import httpx
 
 from ..config import settings
+from ..workflows.monitoring import record_call
 from ..database.supabase_client import require
 from .prompt_templates import system_prompt
 
@@ -32,6 +33,7 @@ class Writer:
             )
             response.raise_for_status()
             result = response.json()
+        record_call(model, instruction, result.get("usage", {}).get("total_tokens", 0))
         self.calls.append({"model": model, "tokens": result.get("usage", {}).get("total_tokens", 0)})
         # Signed media links have temporary credentials. Only record text-only requests.
         if self.records is not None and not image_url:

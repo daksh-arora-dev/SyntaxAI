@@ -8,6 +8,7 @@ from pydantic import AwareDatetime
 
 from ..database.supabase_client import now, require
 from ..intelligence.continuous_learning import evaluate
+from ..workflows.monitoring import monitor
 from ..intelligence.evidence_checks import WINDOW, normalize, safe_topic
 from ..schemas import Input, Scope, Topic
 from ..security.access_control import BusinessStore
@@ -71,5 +72,7 @@ async def refresh(db: BusinessStore):
     await db.profile()
     rows = await db.rows("learning_state", select="token")
     require(rows, "Apply the learning migration first.")
-    require(await evaluate(db, rows[0]["token"]), "Evidence changed. Refresh again.")
+    async with monitor(db, "learning") as trace:
+        trace["status"] = "ready" if await evaluate(db, rows[0]["token"]) else "superseded"
+    require(trace["status"] == "ready", "Evidence changed. Refresh again.")
     return await results(db)

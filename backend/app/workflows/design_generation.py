@@ -13,6 +13,8 @@ from pydantic import BaseModel, Field
 
 from ..ai.groq_inference import Writer
 from ..config import settings
+from ..database.file_storage import checked_path
+from .monitoring import record_call
 from ..database.supabase_client import require, service_request
 from ..intelligence.creative_context import live_profile
 from ..intelligence.knowledge_retrieval import search
@@ -80,6 +82,7 @@ async def load_assets(db, ids):
     result = {}
     for item in dict.fromkeys(str(x) for x in ids if x):
         result[item] = await db.one("marketing_assets", item)
+        checked_path(db, item, result[item]["path"])
     return result
 
 
@@ -99,6 +102,7 @@ async def make_image(db, prompt, images, records):
     async with httpx.AsyncClient(timeout=120) as client:
         response = await client.post(url, headers={"Authorization": "Bearer " + token}, files=files)
         response.raise_for_status()
+    record_call(model, media=True)
     data = (response.content if response.headers.get("content-type", "").startswith("image/")
             else base64.b64decode(response.json()["result"]["image"]))
     asset = await db.save_asset(clean_image(data), "image/jpeg", "Studio artwork")

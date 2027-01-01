@@ -5,12 +5,15 @@ from datetime import datetime, timedelta
 from ..database.database_operations import Store
 from ..database.supabase_client import now, service_request
 from ..workflows.campaign_planning import campaign_draft
+from ..workflows.monitoring import control
 from .failure_recovery import failure
 from .system_monitoring import log
 
 
 async def queue_due(campaign):
     db = Store(campaign["business_id"])
+    if (await control(db, "campaign"))["paused"] or (await control(db, "post"))["paused"]:
+        return
     data, result = campaign["input"], campaign["result"]
     deadline = now() + timedelta(hours=data.get("lead_hours", 24))
     slots = await db.rows("campaign_slots", campaign_id="eq." + campaign["id"])

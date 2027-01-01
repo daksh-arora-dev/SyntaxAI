@@ -148,7 +148,8 @@ async def evaluate(db, token):
         select="id,status,approved_at,sent_at,updated_at,input->>style,input->>campaign_id,"
                "input->>root,input->>asset_id,input->planned_post->>format")]
     replies = [row async for row in collected(
-        db, "marketing_jobs", kind="eq.reply", created_at=cutoff, order="id",
+        db, "marketing_jobs", kind="in.(reply,review_feedback)", learnable="eq.true", created_at=cutoff, order="id",
+        **{"or": f"(retain_until.is.null,retain_until.gt.{current.isoformat()})"},
         select="id,version,status,created_at,sent_at,result->classification,input->>participant,input->>fingerprint")]
     feedback = [row async for row in collected(
         db, "creative_feedback", created_at=cutoff, action="in.(approve,choose,reject,edit)", order="id",

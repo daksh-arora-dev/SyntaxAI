@@ -4,6 +4,7 @@ import httpx
 from fastapi import HTTPException
 
 from ..config import settings
+from ..workflows.monitoring import record_call
 from ..database.file_storage import image_bytes
 from ..database.supabase_client import require
 from .graphic_composition import poster
@@ -27,6 +28,7 @@ async def cloud_image(prompt, mode):
             headers={"Authorization": "Bearer " + token}, **body,
         )
         response.raise_for_status()
+        record_call(model, media=True)
         if response.headers.get("content-type", "").startswith("image/"):
             return response.content
         return base64.b64decode(response.json()["result"]["image"])
@@ -46,4 +48,5 @@ async def generate_image(db, data, directory):
     require(settings.sd_cpp_binary and settings.sd_model_path, "Configure stable-diffusion.cpp.")
     output = directory / "image.png"
     await run(settings.sd_cpp_binary, "-m", settings.sd_model_path, "-p", prompt, "-o", str(output))
+    record_call("stable-diffusion.cpp", media=True)
     return output.read_bytes()

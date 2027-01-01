@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     ffmpeg_binary: str = "ffmpeg"
     browser_executable: str = ""
 
+    source_connections: SecretStr = SecretStr("{}")
+
     # Instagram
     meta_graph_base_url: str = "https://graph.instagram.com"
     meta_graph_version: str = "v26.0"

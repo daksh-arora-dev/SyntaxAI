@@ -1,4 +1,4 @@
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import HTTPException
 
@@ -6,11 +6,17 @@ from ..config import settings
 from .supabase_client import require, service_request
 
 
+def checked_path(db, item_id, path):
+    stem = f"{db.id}/{UUID(str(item_id))}"
+    require(path in {stem + ext for ext in (".jpg", ".png", ".pdf", ".txt", ".mp4")}, "Invalid asset path.")
+    return path
+
+
 async def image_bytes(db, asset_id):
     asset = await db.one("marketing_assets", asset_id, select="path,mime")
     require(asset["mime"] == "image/jpeg", "Select an image.")
     result = await service_request("GET", "/storage/v1/object/authenticated/marketing-assets/" +
-                                   asset["path"])
+                                   checked_path(db, asset_id, asset["path"]))
     return result.content
 
 
@@ -24,7 +30,7 @@ class FileStorage:
                               headers={"Content-Type": mime}, content=content)
         try:
             return await self.insert("marketing_assets", dict(
-                id=item_id, path=path, mime=mime, label=label, visual=visual,
+                id=item_id, path=path, mime=mime, label=label, visual=visual, size_bytes=len(content),
             ))
         except HTTPException:
             # A timed-out insert may have committed. Check before cleaning up the upload.
@@ -38,7 +44,7 @@ class FileStorage:
     async def asset_url(self, item_id):
         asset = await self.one("marketing_assets", item_id, select="path,mime")
         response = await service_request(
-            "POST", "/storage/v1/object/sign/marketing-assets/" + asset["path"],
+            "POST", "/storage/v1/object/sign/marketing-assets/" + checked_path(self, item_id, asset["path"]),
             json={"expiresIn": 3600},
         )
         return settings.supabase_url.rstrip("/") + "/storage/v1" + response.json()["signedURL"]
