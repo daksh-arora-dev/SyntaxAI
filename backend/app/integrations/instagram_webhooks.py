@@ -1,4 +1,6 @@
+import re
 from datetime import datetime, timezone
+from uuid import UUID, uuid5
 
 from fastapi import Request
 
@@ -38,6 +40,11 @@ async def receive(request: Request):
                 continue
             data = {"brief": redact(text[:4000]), "channel": channel, "target": target,
                     "account_id": identifier, "thread_root": str(root) if str(root).isdecimal() else target}
+            # Tenant-local equality keys for detecting repeat senders and copied messages.
+            data["participant"] = str(uuid5(UUID(db.id), f"{identifier}:{sender}"))
+            normalized = " ".join(re.findall(r"\w+", data["brief"].casefold()))
+            if normalized:
+                data["fingerprint"] = str(uuid5(UUID(db.id), "message:" + normalized))
             if media and str(media).isdecimal():
                 data["media_id"] = str(media)
             if channel == "dm":

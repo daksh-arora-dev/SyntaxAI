@@ -3,6 +3,7 @@ import asyncio
 import logging
 
 import httpx
+from fastapi import HTTPException
 
 from ..config import settings
 from ..database.database_operations import Store
@@ -10,7 +11,8 @@ from ..database.supabase_client import rpc
 from ..workflows.orchestrator import run_job
 from .failure_recovery import failure
 from .generation_scheduler import schedule_drafts
-from .scheduled_delivery import deliver
+from .learning_worker import learn
+from .scheduled_delivery import deliver, recover_deliveries
 from .system_monitoring import expire_data, log
 
 
@@ -28,7 +30,14 @@ async def process(message):
             log.warning("retry after queue lease job=%s error=%s", job["id"], failure(exc))
             return
         result = {"status": "failed", "reason": failure(exc)}
-    await db.transition(job, **result)
+    try:
+        await db.transition(job, **result)
+    except HTTPException as exc:
+        if result.get("approval_mode") != "faq" or exc.status_code != 409:
+            raise
+        # A policy, handoff or rolling quota changed while the worker was checking the answer.
+        await db.transition(job, "review", risk="low", result=result["result"],
+                            profile_revision=result["profile_revision"], reason="Owner review required.")
     await rpc("ack_marketing", message_id=message["message_id"])
     log.info("finish job=%s status=%s", job["id"], result["status"])
 
@@ -48,9 +57,9 @@ async def poll(function, handler):
 async def main():
     if not settings.supabase_url or not settings.supabase_secret_key.get_secret_value():
         raise SystemExit("Set SUPABASE_URL and SUPABASE_SECRET_KEY in backend/.env")
-    loops = [poll("claim_marketing", process), schedule_drafts(), expire_data()]
+    loops = [poll("claim_marketing", process), schedule_drafts(), expire_data(), learn()]
     if settings.enable_delivery:
-        loops.append(poll("claim_delivery", deliver))
+        loops.extend([poll("claim_delivery", deliver), recover_deliveries()])
     await asyncio.gather(*loops)
 
 

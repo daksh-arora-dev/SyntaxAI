@@ -9,7 +9,10 @@ from .api import (
     campaign_routes,
     customer_routes,
     dashboard_routes,
+    delivery_routes,
+    policy_routes,
     memory_routes,
+    learning_routes,
     studio_routes,
     session_routes,
     inbox_routes,
@@ -28,8 +31,11 @@ app.include_router(brand_routes.router)
 app.include_router(campaign_routes.router)
 app.include_router(approval_routes.router)
 app.include_router(memory_routes.router)
+app.include_router(learning_routes.router)
 app.include_router(studio_routes.router)
 app.include_router(dashboard_routes.router)
+app.include_router(delivery_routes.router)
+app.include_router(policy_routes.router)
 app.include_router(customer_routes.router)
 app.include_router(inbox_routes.router)
 app.include_router(session_routes.router)

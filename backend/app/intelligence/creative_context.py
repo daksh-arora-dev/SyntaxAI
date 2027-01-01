@@ -3,6 +3,7 @@ from collections import defaultdict
 from datetime import datetime
 
 from ..database.supabase_client import now, require
+from ..workflows.policy import effective_brand
 
 FIELDS = "id,evidence_key,session_id,revision,action,instruction,style,refs,job_id,expires_at,created_at"
 
@@ -72,17 +73,15 @@ async def direction(db, data, thread_id=None, remembered=None):
                 refs.setdefault(row["session_id"], row["refs"])
             changes.append({k: row[k] for k in ("id", "action", "instruction", "style", "job_id")})
     history = await db.rows("creative_feedback", select=FIELDS, order="created_at.desc",
-                            action="in.(remember,forget,choose,approve,reject)", limit=500)
+                            action="in.(remember,forget)", limit=500)
     explicit = [dict(item, style=style, action="remember") for style, item in (remembered or {}).items()]
     return {"recent_edits": changes[:20][::-1], "preferences": preferences([*explicit, *history]),
             "references": list(dict.fromkeys(x for group in refs.values() for x in group))[:8]}
 
 
-async def live_profile(db, data, *, thread_id=None, at=None):
+async def live_profile(db, data, *, thread_id=None, at=None, task="post"):
     profile = await db.profile()
-    brand = dict(profile["data"])
-    rules = profile.get("creative_rules", {})
-    brand["rules"] = [*brand.get("rules", []), *rules.values()]
+    brand = effective_brand(profile, task)
     product_ids = set(data.get("product_ids", []))
     query = {"id": "in.(" + ",".join(product_ids) + ")"} if product_ids else {}
     at = max(at or now(), now())

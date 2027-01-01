@@ -60,6 +60,7 @@ class Settings(BaseSettings):
 
     # Background worker
     enable_delivery: bool = False
+    enable_auto_replies: bool = False
     poll_seconds: int = Field(default=10, ge=1)
 
     @property

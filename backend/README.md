@@ -2,7 +2,7 @@
 
 FastAPI handles signed-in requests and Instagram webhooks. A Python worker processes Supabase Queues jobs and checks the calendar for due work. Run the API on Render and the worker on your laptop. Both must use the same Supabase project.
 
-See the [workflow chart and hooks for blocks 06–08](WORKFLOWS.md) for campaign planning, inbox handoff, creative sessions and the event cursor.
+See the [workflow chart and hooks for blocks 06–16](WORKFLOWS.md) for campaign planning, customer conversations, creative sessions, owner controls, delivery recovery, outcome tracking and learning.
 
 ## Business access
 
@@ -36,6 +36,8 @@ For a local API, set the publishable key too. Run `pnpm dev:api` at the reposito
 
 | Feature | Additional setup |
 | --- | --- |
+| Delivery checks | JPEGs use Pillow. Install ffprobe next to FFmpeg on the publishing worker for MP4 verification. |
+| Automatic FAQ replies | Keep `ENABLE_AUTO_REPLIES=false` for the hackathon. Only an exact saved FAQ with owner opt-in can qualify. See block 12. |
 | Customer classification | Start Ollama and pull `qwen3.5:2b`. Unavailable classification sends replies to owner review. |
 | Vector retrieval | Set `ENABLE_RETRIEVAL=true` on API and worker. Pull `embeddinggemma:300m` in Ollama. Include `--extra local` in the worker command for SigLIP. New memories and images get indexing jobs. Both vector spaces use 768 dimensions. |
 | Remote Ollama | Set `OLLAMA_URL` to the protected Cloudflare Tunnel and supply both Access credentials. Local workers default to loopback. |
@@ -80,7 +82,12 @@ All paths below are relative to `/businesses/{business_id}`. Pass `Authorization
 | `GET /jobs?kind=reply&status=escalated` | Owner inbox filtered by task and status. Other filters include `offset` and `limit`. |
 | `POST /memory` | Save an explicit preference with `category`, `content` and optional `expires_at`. Read with `GET /memory` and forget with `DELETE /memory/{id}`. |
 | `POST /outcomes` | Record a metric increment with unique `source_id` UUID, optional `job_id`, `metric`, `value` and `observed_at`. Use `POST /jobs/{id}/metrics` for Instagram like and comment snapshots. |
-| `GET /dashboard` | Counts, token usage and inferred style preferences from up to 500 recent jobs and 500 outcomes. Revisions count once per draft family. A preference requires three decisions and a Bayesian mean of at least 0.75. |
+| `GET /dashboard/briefing` | Owner briefing, previous-period comparison, urgent conversations and decisions. |
+| `GET /policy` | Current policy and revision. Use `PUT /policy` for versioned updates. |
+| `GET /jobs/{id}/history` | Revision family and delivery authorization audit. |
+| `GET /dashboard` | Counts and token usage from up to 500 recent jobs and 500 outcomes, plus verified style preferences. |
+| `GET /learning` | Evidence, provisional patterns, conflicts, verified updates and discard counts. |
+| `POST /memory/search` | Search task-specific text and visual examples using a prompt and optional reference asset. |
 
 ## Instagram
 
@@ -96,4 +103,4 @@ To deliver through Instagram, set `ENABLE_DELIVERY=true` on the worker and expli
 
 ## Code map
 
-`marketing.py` defines the owner routes. `database.py` handles scoped records, Storage and queue calls. `worker.py` claims work. `orchestrator.py` chooses the workflow and validates text. `ai.py` calls models. `analytics.py` handles scheduling, topics and learning. `media.py` renders assets. `instagram.py` receives webhooks and delivers approved content.
+`app/api/` defines owner routes. `app/database/` handles scoped records, storage and queue calls. `app/worker.py` starts workers in `app/workers/`. `app/workflows/orchestrator.py` routes generation and validation. `app/ai/` calls models. `app/intelligence/` handles scheduling, evidence and memory. `app/media/` renders assets. `app/integrations/` receives webhooks and delivers approved content.

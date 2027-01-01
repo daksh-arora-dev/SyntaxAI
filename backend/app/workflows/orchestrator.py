@@ -2,12 +2,13 @@
 from ..ai.groq_inference import Writer
 from ..intelligence.creative_context import live_profile
 from ..intelligence.customer_insights import generate_insights
-from ..intelligence.performance_analysis import report
+from ..database.supabase_client import now
 from ..schemas import Copy
 from .brand_onboarding import suggest_brand
 from .campaign_planning import plan_campaign
 from .content_generation import process_media, write_draft
-from .content_validation import validate
+from .content_validation import outbound_copy, validate
+from .policy import automatic_permission, faq_answer
 from .context_builder import context
 from .customer_engagement import reply_options, screen_message
 from .rejection_analysis import analyze_rejection
@@ -36,7 +37,18 @@ async def run_job(db, job):
     profile = None
 
     def finish(status, reason=None):
-        return dict(status=status, result=result, reason=reason, profile_revision=profile["revision"] if profile else None)
+        response = dict(status=status, result=result, reason=reason,
+                        profile_revision=profile["revision"] if profile else None)
+        if kind in ("reply", "post"):
+            risk = "standard"
+            if status in ("blocked", "quarantined"):
+                risk = "blocked"
+            elif status == "escalated" or (kind == "reply" and data.get("manual_text")):
+                risk = "human"
+            elif result.get("verified_faq"):
+                risk = "low"
+            response["risk"] = risk
+        return response
 
     prompt = data["brief"]
     manual = data.get("manual_text")
@@ -44,9 +56,18 @@ async def run_job(db, job):
         decision, conversation = await screen_message(db, job, result, finish)
         if decision:
             return decision
-    profile = await live_profile(db, data, thread_id=job.get("thread_id"))
+    profile = await live_profile(db, data, thread_id=job.get("thread_id"), task=kind)
     brand = profile["data"]
     result["expires_at"] = brand.get("valid_until")
+    if kind == "reply" and not manual:
+        answer = faq_answer(job, profile, result["classification"])
+        if answer and not await validate(writer, answer, brand):
+            result.update(text=answer, options=[answer], verified_faq=True)
+            if automatic_permission(db, job, profile):
+                stamp = now().isoformat()
+                return dict(**finish("approved"), approved_by=profile["policy_author"], approval_mode="faq",
+                            approved_at=stamp, scheduled_at=stamp, account_id=data["account_id"])
+            return finish("review")
     if manual or data.get("selected_text"):
         draft = Copy(text=manual or data["selected_text"])
     elif data.get("planned_post") and not job["parent_id"]:
@@ -60,19 +81,33 @@ async def run_job(db, job):
         draft = Copy.model_validate(concept)
         result["concept"] = concept
     else:
-        ctx = await context(db, brand, prompt, data.get("asset_id"))
+        ctx = await context(db, brand, prompt, data.get("asset_id"), kind, data.get("campaign_id"), profile)
         ctx.update(brief=prompt, style=data.get("style"))
         if kind == "insights":
+            if data.get("outcome_id"):
+                outcomes = await db.rows("marketing_outcomes", source_id="eq." + data["outcome_id"])
+                if outcomes:
+                    ctx["measurement"] = {k: v for k, v in outcomes[0].items() if k != "customer_id"}
+                if data.get("decision_id"):
+                    ctx["owner_decision"] = await db.one("owner_decisions", data["decision_id"],
+                                                         select="title,goal,status,resolution")
+            if data.get("owner_question"):
+                from ..intelligence.owner_briefing import briefing, window
+                daily = await briefing(db, *window(None, None))
+                ctx["briefing"] = {k: daily[k] for k in ("outcomes", "activity", "pending_now", "accounts_per_topic")}
+                ctx["decisions"] = await db.rows("owner_decisions", select="id,title,goal,status,resolution",
+                                                  order="updated_at.desc", limit=10)
+                result["sources"] = {"briefing": ctx["briefing"], "decisions": ctx["decisions"]}
             await generate_insights(db, writer, ctx, result)
             return finish("ready")
-        if kind != "reply":
-            ctx["inferred_preferences"] = (await report(db))["preferences"]
         if kind == "campaign":
             await plan_campaign(db, writer, data, ctx, result)
             return finish("ready")
 
         if job["parent_id"]:
-            await analyze_rejection(db, writer, job, ctx)
+            result["correction"] = await analyze_rejection(db, writer, job, ctx)
+            if result["correction"]["needs_fact"]:
+                return finish("blocked", "Owner verification required. Supply the missing fact.")
         if kind == "reply":
             ctx.update(conversation)
             options = await reply_options(writer, ctx, brand)
@@ -85,11 +120,8 @@ async def run_job(db, job):
     result.update(draft.model_dump())
     if kind == "reply" and len(draft.text) > 1000:
         return finish("blocked", "Shorten the reply.")
-    concept = result.get("concept") or {}
-    copy = "\n".join([draft.text, concept.get("headline", ""), concept.get("cta", ""),
-                      concept.get("narration", ""), *concept.get("slides", []),
-                      *[s["title"] for s in concept.get("scenes", [])]])
+    copy = outbound_copy({"result": result})
     problem = await validate(writer, copy, brand)
     if problem:
-        return finish("escalated" if job["version"] >= 4 else "blocked", problem)
+        return finish("escalated" if data.get("revision_attempt", job["version"] - 1) >= 3 else "blocked", problem)
     return finish("review")

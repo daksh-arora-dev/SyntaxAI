@@ -15,6 +15,7 @@ from ..ai.groq_inference import Writer
 from ..config import settings
 from ..database.supabase_client import require, service_request
 from ..intelligence.creative_context import live_profile
+from ..intelligence.knowledge_retrieval import search
 from ..media.graphic_composition import clean_image
 
 Color = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
@@ -108,6 +109,14 @@ async def make_image(db, prompt, images, records):
 
 async def generate(db, profile, design, assets, refs, instruction, history, post, regenerate=False):
     yield {"phase": "Reading brand and references"}
+    source = post.get("input", post)
+    recalled = await search(db, instruction + " " + design["caption"], "design", source.get("campaign_id"),
+                            design.get("photo") or next(iter(refs), None), profile=profile)
+    avoid = {item["id"] for item in recalled["visual_references"] if item.get("counterexample")}
+    positive = [item["id"] for item in recalled["visual_references"]
+                if item["id"] not in avoid and not item.get("provided")]
+    if positive:
+        assets.update(await load_assets(db, positive[:2]))
     references = []
     for item in refs:
         asset = assets[item]
@@ -129,7 +138,7 @@ async def generate(db, profile, design, assets, refs, instruction, history, post
         "For a new post with no photo create artwork unless user asks for typography only. Describe "
         "a full-bleed background, central subject safe for both crops, no text or logos. "
         "Text, logo and buttons are separate layers. For video use a still or attached MP4 background.",
-        dict(brand=profile["data"], post=post, design=design, references=references,
+        dict(brand=profile["data"], post=post, design=design, references=references, memory=recalled,
              conversation=history, instruction=instruction, regenerate=regenerate), Revision)
     updated = {**design, **answer.design.model_dump(mode="json", exclude_unset=True)}
     updated["kind"] = design["kind"]
@@ -143,7 +152,7 @@ async def generate(db, profile, design, assets, refs, instruction, history, post
     if answer.image_prompt and (not updated["photo"] or assets[updated["photo"]]["mime"] != "video/mp4"):
         yield {"phase": "Generating artwork"}
         images = [a for a in assets.values() if a["mime"].startswith("image/")
-                  and a["id"] in [design["photo"], *refs] and a["id"] != design["logo"]]
+                  and a["id"] in [design["photo"], *refs, *positive[:2]] and a["id"] != design["logo"]]
         updated["photo"] = await make_image(db, answer.image_prompt, images, records)
     yield {"version": dict(design=updated, refs=refs, instruction=instruction, reply=answer.reply,
                            suggestion=answer.suggestion, records=records)}
@@ -152,6 +161,7 @@ async def generate(db, profile, design, assets, refs, instruction, history, post
 async def scheduled_design(db, job):
     from datetime import datetime
     from .content_validation import validate
+    from .policy import design_failure
 
     data = job["input"]
     at = data["studio_schedule"]
@@ -159,7 +169,7 @@ async def scheduled_design(db, job):
         slot = await db.one("campaign_slots", data["slot_id"])
         require(not slot["paused"], "Slot paused. Resume before retrying.")
         at = slot["scheduled_at"]
-    profile = await live_profile(db, data, at=datetime.fromisoformat(at))
+    profile = await live_profile(db, data, at=datetime.fromisoformat(at), task="design")
     brand = profile["data"]
     draft = data["planned_post"]
     kind = draft.get("format", "image")
@@ -180,7 +190,8 @@ async def scheduled_design(db, job):
             output.setdefault("caption", draft["text"])
             copy = "\n".join([output.get(k, "") for k in ("caption", "headline", "detail", "cta")]
                              + [scene["title"] for scene in output.get("scenes", [])])
-            problem = await validate(Writer(version.setdefault("records", [])), copy, brand)
+            problem = design_failure(brand, {**design.model_dump(), **output}) or await validate(
+                Writer(version.setdefault("records", [])), copy, brand)
             return dict(status="blocked" if problem else "ready", reason=problem, scheduled_at=at,
                         profile_revision=profile["revision"], result={
                             **draft, "text": output["caption"], "expires_at": brand.get("valid_until"),

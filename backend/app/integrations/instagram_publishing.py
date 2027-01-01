@@ -8,9 +8,9 @@ import httpx
 from fastapi import HTTPException
 
 from ..config import settings
-from ..database.supabase_client import now, require
-from ..intelligence.creative_context import check_release
-from ..workflows.content_validation import rule_failure
+from ..database.supabase_client import now, require, rpc
+from ..workflows.content_validation import release_checks
+from ..workflows.policy import faq_answer
 
 
 def accounts():
@@ -40,10 +40,15 @@ async def publish(db, job):
     require(re.fullmatch(r"v\d+\.\d+", settings.meta_graph_version), "Check META_GRAPH_VERSION.")
     base = settings.instagram_api_url + "/"
     data, text = job["input"], job["result"]["text"]
+    creation_id = None
+    require(job.get("approval_id") and not job.get("delivery_id"), "Missing or completed authorization.")
+    await release_checks(db, job, now(), instagram=True)
     async with httpx.AsyncClient(base_url=base, timeout=30,
                                  headers={"Authorization": "Bearer " + token}) as client:
         if job["kind"] == "post":
             asset = await db.one("marketing_assets", data["asset_id"], select="mime")
+            from ..media.media_validation import inspect_media
+            await inspect_media(db, data["asset_id"], asset["mime"])
             link = await db.asset_url(data["asset_id"])
             params = {"caption": text}
             if asset["mime"] == "video/mp4":
@@ -75,15 +80,29 @@ async def publish(db, job):
             body = {"message": text}
 
         # Recheck after slow media processing, immediately before the irreversible call.
-        profile = await db.profile()
-        require(profile["revision"] == job["profile_revision"] and not profile["data"]["paused"],
-                "Business settings changed.")
-        problem = rule_failure(text, profile["data"])
-        require(not problem, problem)
-        owners = await db.rows("business_members", user_id="eq." + job["approved_by"],
-                               role="eq.owner", select="user_id")
-        require(owners, "Approval permission changed.")
-        await check_release(db, job, now())
+        profile = await release_checks(db, job, now(), instagram=True)
+        if job.get("approval_mode") == "faq":
+            require(settings.enable_auto_replies and profile["policy"].get("auto_replies")
+                    and faq_answer(job, profile, job["result"].get("classification", {})) == text,
+                    "Automatic reply permission changed.")
+        claimed = await rpc("begin_dispatch", tenant=db.id, job=job["id"], action=job["approval_id"],
+                            attempt=job["delivery_attempts"], container=creation_id)
+        job.update(claimed)
         result = await client.post(path, json=body)
         result.raise_for_status()
-        return result.json()["message_id" if path.endswith("/messages") else "id"]
+        receipt = result.json()["message_id" if path.endswith("/messages") else "id"]
+        if not receipt:
+            raise ValueError("Missing delivery receipt")
+        return str(receipt)
+
+
+async def container_status(db, job):
+    identifier, token = account(db.id)
+    require(job["account_id"] == identifier, "Account changed.")
+    container = job["container_id"]
+    require(container.isdecimal(), "Invalid container ID.")
+    async with httpx.AsyncClient(timeout=20) as client:
+        response = await client.get(f"{settings.instagram_api_url}/{container}", params={"fields": "status_code"},
+                                    headers={"Authorization": "Bearer " + token})
+        response.raise_for_status()
+        return response.json()["status_code"]

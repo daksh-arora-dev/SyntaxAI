@@ -99,18 +99,36 @@ class Task(Input):
     narration: str = Field(default="", max_length=1000)
 
 
-class Revision(Input):
+class Rejection(Input):
     feedback: Text
+    issue: Literal["fact", "tone", "style", "visual", "quality", "other"] = "other"
+    preserve: str = Field(default="", max_length=1200)
+
+
+class Revision(Rejection):
+    fact_name: str | None = Field(default=None, min_length=1, max_length=100)
+    fact_value: Text | None = None
+    profile_revision: UUID | None = None
     manual_text: Text | None = Field(default=None, max_length=2200)
     asset_id: UUID | None = None
 
 
 class Approval(Input):
+    updated_at: str | None = None
     scheduled_at: AwareDatetime | None = None
     delivery: Literal["manual", "instagram"] = "manual"
 
 
+Scope = Literal["all", "post", "reply", "campaign", "design", "insights"]
+Topic = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
 class Memory(Input):
+    topic: Topic | None = None
+    scope: Scope = "all"
+    campaign_id: UUID | None = None
+    asset_id: UUID | None = None
+    counterexample: bool = False
     content: Text
     category: Literal["brand", "audience", "community", "performance", "decision"]
     expires_at: AwareDatetime | None = None
@@ -119,8 +137,15 @@ class Memory(Input):
 class Outcome(Input):
     source_id: UUID
     job_id: UUID | None = None
-    metric: Literal["likes", "reach", "shares", "saves", "leads", "orders", "revenue",
-                    "resolved", "complaints"]
+    metric: Literal["likes", "reach", "views", "shares", "saves", "comments", "replies", "leads",
+                    "enquiries", "orders", "revenue", "resolved", "complaints", "satisfaction",
+                    "requests", "praise", "suggestions", "escalations", "reactions", "survey_responses"]
+    customer_id: UUID | None = None
+    decision_id: UUID | None = None
+    source: Literal["owner", "store", "crm", "survey", "support", "experiment"] = "owner"
+    window_start: AwareDatetime | None = None
+    currency: str | None = Field(default=None, pattern="^[A-Z]{3}$")
+    follow_up: bool = False
     value: float = Field(ge=0, allow_inf_nan=False)
     observed_at: AwareDatetime
 

@@ -16,6 +16,7 @@ from ..database.supabase_client import now, require
 from ..intelligence.creative_context import check_release, live_profile, session_scope
 from ..media.graphic_composition import clean_image
 from ..security.access_control import BusinessStore
+from ..workflows.policy import design_failure
 from ..workflows.content_validation import rule_failure, validate
 from ..workflows.design_generation import Design, generate, load_assets
 
@@ -91,7 +92,7 @@ async def edit(db, body):
             await db.one("products", pid, select="id")
     profile = None
     if body.action in ("generate", "approve"):
-        profile = await live_profile(db, data, at=body.scheduled_at)
+        profile = await live_profile(db, data, at=body.scheduled_at, task="design")
         result["expires_at"] = profile["data"].get("valid_until")
     studio = result.setdefault("studio", {"versions": [], "current": -1})
     versions = studio["versions"]
@@ -152,8 +153,9 @@ async def edit(db, body):
                 "Wrong media format.")
         brand = profile["data"]
         require(not brand["paused"], "Publishing paused.")
-        titles = ([scene["title"] for scene in design["scenes"]]
-                  if design["kind"] != "image" and design["scenes"] else [design["headline"]])
+        problem = design_failure(brand, design)
+        require(not problem, problem)
+        titles = [design["headline"], *[scene["title"] for scene in design["scenes"]]]
         text = "\n".join([design[k] for k in ("caption", "detail", "cta")] + titles)
         problem = rule_failure(text, brand, max(when or now(), now()))
         require(not problem, problem)
@@ -168,7 +170,7 @@ async def edit(db, body):
             account_id, _ = account(db.id)
         data = {**data, "asset_id": str(body.render)}
         version.update(label="Approved", orientation=body.orientation, render=str(body.render))
-        updates.update(status="approved", approved_by=db.user_id, approved_at=now().isoformat(),
+        updates.update(status="approved", risk="standard", approval_mode="owner", approved_by=db.user_id, approved_at=now().isoformat(),
                        profile_revision=profile["revision"], account_id=account_id,
                        scheduled_at=(when or now()).isoformat())
     version.update(parent=parent, created_at=now().isoformat())

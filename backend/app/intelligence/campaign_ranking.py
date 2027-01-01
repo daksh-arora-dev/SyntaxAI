@@ -1,38 +1,30 @@
 """Use observed engagement and customer demand without passing private messages to the planner."""
 import re
-from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
-from statistics import mean
 
-from .customer_insights import topics
+from .knowledge_retrieval import verified
 from ..workflows.content_validation import rule_failure
 
 
 async def audience_evidence(db):
     posts = await db.rows("marketing_jobs", kind="eq.post", status="eq.sent", limit=250,
                           order="sent_at.desc", select="id,input->>style,sent_at,result->>text")
-    outcomes = await db.rows("marketing_outcomes", order="observed_at.desc", limit=1000,
-                             select="job_id,metric,value")
-    metrics = defaultdict(Counter)
-    for row in outcomes:
-        metrics[row["job_id"]][row["metric"]] += row["value"]
-    hourly, styles = defaultdict(list), defaultdict(list)
-    for post in posts:
-        if post["id"] not in metrics or not post["sent_at"]:
+    hourly, styles, needs = {}, {}, []
+    for row in await verified(db, "campaign"):
+        if row["counterexample"]:
             continue
-        m = metrics[post["id"]]
-        engagement = sum(m[k] for k in ("likes", "comments", "shares", "saves", "leads", "orders"))
-        hour = datetime.fromisoformat(post["sent_at"]).astimezone(timezone.utc).hour
-        hourly[hour].append(engagement)
-        if post.get("style"):
-            styles[post["style"]].append(engagement)
-    messages = await db.rows("marketing_jobs", kind="eq.reply", version="eq.1",
-                             status="in.(review,approved,sent)", select="input->>brief",
-                             order="created_at.desc", limit=200, **{"input->>channel": "eq.comment"})
-    needs = topics(list(dict.fromkeys(m["brief"] for m in messages if m.get("brief"))))
-    return {"topics": needs, "hourly_utc": {h: mean(v) for h, v in hourly.items()},
-            "style_engagement": {s: mean(v) for s, v in styles.items()},
+        topic = row["topic"]
+        if row["category"] == "audience":
+            needs.append(topic)
+        elif row["category"] == "performance":
+            label = topic.split(": ", 1)[-1]
+            hour = re.fullmatch(r"hour (\d{1,2}) utc", label)
+            if hour:
+                hourly[int(hour[1])] = row["confidence"]
+            else:
+                styles[label] = row["confidence"]
+    return {"topics": needs, "hourly_utc": hourly, "style_engagement": styles,
             "recent_copy": [r["text"] for r in posts[:10] if r.get("text")]}
 
 
@@ -56,6 +48,8 @@ def rank(options, ctx, previous):
     topics = tokens(" ".join(evidence["topics"]))
     scored = []
     for option in options:
+        if brand.get("allowed_formats") and option.get("format") not in brand["allowed_formats"]:
+            continue
         text = option["text"]
         copy = " ".join([text, option["headline"], option["cta"], option["narration"], *option["slides"]])
         if rule_failure(copy, brand):

@@ -17,13 +17,13 @@ def topics(texts):
 
 async def generate_insights(db, writer, ctx, result):
     ctx["evidence"] = await report(db)
-    replies = await db.rows("marketing_jobs", kind="eq.reply", version="eq.1",
-                            status="neq.quarantined", select="input", limit=200,
-                            order="created_at.desc")
-    texts = list(dict.fromkeys(row["input"]["brief"] for row in replies if "brief" in row["input"]))
-    ctx["topics"] = topics(texts)
+    from .knowledge_retrieval import verified
+    signals = await verified(db, "insights")
+    ctx["topics"] = [row["topic"] for row in signals if row["category"] == "audience"]
     summary = await writer.ask(
-        "Explain the evidence and recommend actions. Distinguish leads from sales "
+        "Answer the owner question in the brief using only the supplied evidence, cite decision IDs "
+        "and time windows where available. State what cannot be established. Recommend actions. "
+        "Distinguish leads from sales "
         "and describe limitations of the sample.", ctx, Analysis,
     )
     result.update(summary.model_dump(), evidence=ctx["evidence"], topics=ctx["topics"])

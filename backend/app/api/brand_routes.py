@@ -15,7 +15,7 @@ async def get_brand(db: BusinessStore):
     rows = await db.rows("brand_profiles")
     if not rows:
         return None
-    return {k: v for k, v in rows[0].items() if k not in ("remembered_styles", "creative_rules")}
+    return {k: v for k, v in rows[0].items() if k not in ("remembered_styles", "creative_rules", "policy", "policy_version", "policy_author")}
 
 
 @router.put("/brand")

@@ -16,6 +16,9 @@ class Classification(BaseModel):
     sarcasm: bool = False
     human_requested: bool = False
     product_query: bool = False
+    topic: Literal["price", "availability", "delivery", "booking", "hours", "quality",
+                   "returns", "service", "product", "other"] = "other"
+    humour_response: Literal["enjoyed", "fatigued", "unknown"] = "unknown"
 
 
 async def local(path, body):

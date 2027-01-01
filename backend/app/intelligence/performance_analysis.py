@@ -1,32 +1,37 @@
-from collections import Counter, defaultdict
+from collections import Counter
 
-from .preference_learning import style_preferences
+from .knowledge_retrieval import verified
 
 
 def summarize(jobs, outcomes):
-    votes = defaultdict(Counter)
-    observed = set()
     counts = Counter()
     tokens = 0
     for job in jobs:
         counts[job["status"]] += 1
         tokens += sum(c["tokens"] for c in (job.get("result") or {}).get("calls", []))
-        tag = (job["input"].get("style") or "").casefold()
-        root = job["input"].get("root", job["id"])
-        if not tag or root in observed:
-            continue
-        if job["approved_at"] or job["status"] == "rejected":
-            observed.add(root)
-            votes[tag]["yes" if job["approved_at"] else "no"] += 1
-    preferences = style_preferences(votes)
-    metrics = Counter()
+    metrics, revenue = Counter(), Counter()
+    satisfaction = []
     for outcome in outcomes:
-        metrics[outcome["metric"]] += outcome["value"]
-    return {"statuses": dict(counts), "tokens": tokens, "preferences": preferences,
-            "metrics": dict(metrics), "jobs_sampled": len(jobs), "events_sampled": len(outcomes)}
+        if outcome["metric"] == "satisfaction":
+            satisfaction.append(outcome["value"])
+        elif outcome["metric"] == "revenue":
+            revenue[outcome.get("currency") or "unspecified"] += outcome["value"]
+        else:
+            metrics[outcome["metric"]] += outcome["value"]
+    if satisfaction:
+        metrics["satisfaction"] = sum(satisfaction) / len(satisfaction)
+    if len(revenue) == 1:
+        metrics["revenue"] = next(iter(revenue.values()))
+    return {"statuses": dict(counts), "tokens": tokens, "preferences": [],
+            "metrics": dict(metrics), "revenue_by_currency": dict(revenue), "jobs_sampled": len(jobs), "events_sampled": len(outcomes)}
 
 
 async def report(db):
     jobs = await db.rows("marketing_jobs", order="created_at.desc", limit=500)
     outcomes = await db.rows("marketing_outcomes", order="observed_at.desc", limit=500)
-    return summarize(jobs, outcomes)
+    summary = summarize(jobs, outcomes)
+    summary["preferences"] = [
+        {"style": row["topic"], "observations": row["evidence"]["independent"], "confidence": row["confidence"]}
+        for row in await verified(db, "insights") if row["category"] == "brand" and not row["counterexample"]
+    ]
+    return summary
